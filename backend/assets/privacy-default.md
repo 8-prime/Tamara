@@ -30,7 +30,7 @@ Tamara dient der pädagogischen Arbeit der Lehrkräfte: Unterrichtsplanung, Doku
 
 ## 5. Welche Daten gespeichert werden
 
-**Konten der Lehrkräfte:** Name, dienstliche E-Mail-Adresse, Passwort (nur als Argon2id-Hash), Rolle (Lehrkraft/Administration), Registrierungsdatum, Tag der letzten Nutzung, bestätigte Fassung dieser Datenschutzhinweise sowie Hinweise auf Änderungen durch die Administration (z. B. erstellter Link zum Zurücksetzen des Passworts). Sitzungen und Links zum Zurücksetzen werden nur als Hash gespeichert.
+**Konten der Lehrkräfte:** Name, dienstliche E-Mail-Adresse, Passwort (nur als Argon2id-Hash), Rolle (Lehrkraft/Administration), Registrierungsdatum, Tag der letzten Nutzung, bestätigte Fassung dieser Datenschutzhinweise, der für die Registrierung verwendete Registrierungscode sowie Hinweise auf Änderungen durch die Administration (z. B. erstellter Link zum Zurücksetzen des Passworts). Bei aktivierter Zwei-Faktor-Anmeldung wird das Geheimnis der Authenticator-App verschlüsselt gespeichert, Wiederherstellungscodes nur als Hash. Sitzungen, Registrierungscodes und Links zum Zurücksetzen werden nur als Hash gespeichert.
 
 **Klassen:** Name der Klasse, Schuljahr, Fächer und die Lehrkräfte, mit denen eine Klasse geteilt ist.
 
@@ -51,7 +51,7 @@ Freitextfelder sollen nur enthalten, was für den Unterricht erforderlich ist. G
 
 **Sicherheitsprotokoll:** Anmeldungen, Abmeldungen, abgewiesene Anfragen, Änderungen und lesende Zugriffe auf schülerbezogene Daten werden mit Zeitpunkt, interner Konto-ID, Klassen-ID und aufgerufener Funktion protokolliert. Das Protokoll enthält keine Namen, E-Mail-Adressen, Passwörter oder Inhalte. Es dient der Sicherheit des Systems (Art. 32 DSGVO) und wird nach **[Frist, z. B. 90 Tagen]** gelöscht.
 
-**Datensicherungen:** Die gesamte Datenbank wird nächtlich gesichert; automatische Sicherungen werden nach sieben Tagen gelöscht. Manuelle Sicherungen der Administration werden **[Aufbewahrung/Löschung manueller Sicherungen]**.
+**Datensicherungen:** Die gesamte Datenbank wird nächtlich gesichert. Die Sicherungen werden verschlüsselt; den Schlüssel zum Entschlüsseln hat nur **[Betreiber/zuständige Person]**, nicht der Server selbst. Automatische Sicherungen werden nach **[7]** Tagen gelöscht, manuelle Sicherungen der Administration nach **[30]** Tagen.
 
 **Nutzungsstatistik:** Tamara zählt je Tag, wie oft bestimmte Aktionen ausgeführt wurden (z. B. „Notiz angelegt“). Gespeichert werden nur Tagessummen ohne Bezug zu Lehrkräften, Klassen oder Kindern.
 
@@ -61,22 +61,23 @@ Tamara setzt ausschließlich ein technisch notwendiges Sitzungscookie (`tamara_s
 
 ## 7. Wer Zugriff hat
 
-Lehrkräfte sehen nur ihre eigenen Klassen und Klassen, die ausdrücklich mit ihnen geteilt wurden. Elterngespräche und Konferenznotizen sind nur für die erstellende Lehrkraft sichtbar. Die Administration verwaltet Konten und Registrierungscodes. Sie sieht Namen, E-Mail-Adressen und Rollen der Lehrkräfte sowie vor dem Löschen eines Kontos dessen Klassennamen und Schülerzahlen, hat über die Anwendung aber keinen Einblick in die pädagogischen Aufzeichnungen anderer Lehrkräfte. Technischen Zugriff auf Server und Sicherungen hat **[Betreiber/zuständige Personen]**. Eine Übermittlung in Drittländer findet **[nicht]** statt.
+Lehrkräfte sehen nur ihre eigenen Klassen und Klassen, die ausdrücklich mit ihnen geteilt wurden. Elterngespräche und Konferenznotizen sind nur für die erstellende Lehrkraft sichtbar. Die Administration verwaltet Konten und Registrierungscodes. Sie sieht Namen, E-Mail-Adressen und Rollen der Lehrkräfte, die Aufbewahrungsübersicht der Klassen (Klassenname, Schuljahr, Schülerzahl) sowie vor dem Löschen eines Kontos dessen Klassennamen und Schülerzahlen. In der normalen Oberfläche hat sie keinen Einblick in die pädagogischen Aufzeichnungen anderer Lehrkräfte. Für Auskunftsersuchen und die Rückgabe der Daten an die Schule kann sie nach erneuter Passworteingabe einen Gesamtexport aller Daten erstellen; dieser Vorgang wird protokolliert. Ändert die Administration das Konto einer Lehrkraft (z. B. Passwort-Link, E-Mail-Adresse, Rolle), wird die Lehrkraft bei der nächsten Anmeldung darauf hingewiesen. Technischen Zugriff auf Server und Sicherungen hat **[Betreiber/zuständige Personen]**. Eine Übermittlung in Drittländer findet **[nicht]** statt.
 
 ## 8. Speicherdauer
 
-**[Löschfristen nach Landesrecht ergänzen, z. B.: Pädagogische Aufzeichnungen werden spätestens ein Jahr nach Verlassen der Schule gelöscht; Konten von Lehrkräften nach Ausscheiden aus dem Dienst.]** Wird ein Kind oder eine Klasse gelöscht, werden die zugehörigen Aufzeichnungen sofort entfernt; in Datensicherungen bleiben sie bis zu deren Löschung erhalten.
+Klassen werden mit allen zugehörigen Aufzeichnungen automatisch **[12]** Monate nach Ende ihres Schuljahres (31. Juli) gelöscht. Lehrkräfte werden 60 Tage vorher in der Anwendung darauf hingewiesen. **[Ggf. abweichende Löschfristen nach Landesrecht ergänzen; Konten von Lehrkräften werden nach Ausscheiden aus dem Dienst durch die Administration gelöscht.]** Wird ein Eintrag, ein Kind oder eine Klasse gelöscht, werden die zugehörigen Aufzeichnungen sofort entfernt und in der Datenbank überschrieben; in verschlüsselten Datensicherungen bleiben sie bis zu deren Löschung erhalten, höchstens **[30]** Tage. Abgelaufene Sitzungen und Links werden automatisch gelöscht.
 
 ## 9. Ihre Rechte
 
-Betroffene Personen haben das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung der Verarbeitung (Art. 18) und Widerspruch (Art. 21 DSGVO). Bei Schülerinnen und Schülern werden diese Rechte in der Regel durch die Erziehungsberechtigten wahrgenommen. Wenden Sie sich dazu an die Schule (Abschnitt 1) oder die datenschutzbeauftragte Person (Abschnitt 3).
+Betroffene Personen haben das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung der Verarbeitung (Art. 18) und Widerspruch (Art. 21 DSGVO). Bei Schülerinnen und Schülern werden diese Rechte in der Regel durch die Erziehungsberechtigten wahrgenommen. Wenden Sie sich dazu an die Schule (Abschnitt 1) oder die datenschutzbeauftragte Person (Abschnitt 3). Für Auskunftsersuchen kann die Schule alle zu einem Kind gespeicherten Daten als Datei exportieren; Lehrkräfte können ihre eigenen Kontodaten unter „Mein Konto“ exportieren.
 
 Sie haben außerdem das Recht, sich bei einer Datenschutz-Aufsichtsbehörde zu beschweren: **[zuständige Aufsichtsbehörde mit Anschrift]**.
 
 ## 10. Nutzungsbedingungen für Lehrkräfte
 
 - Tamara ist nur für dienstliche Zwecke zu verwenden.
-- Zugangsdaten dürfen nicht weitergegeben werden; nach der Nutzung an gemeinsam verwendeten Geräten bitte abmelden.
+- Zugangsdaten und Registrierungscodes dürfen nicht weitergegeben werden; nach der Nutzung an gemeinsam verwendeten Geräten bitte abmelden.
+- Die Zwei-Faktor-Anmeldung wird empfohlen **[bzw.: ist verpflichtend]**; Wiederherstellungscodes sind sicher aufzubewahren.
 - Es werden nur Daten erfasst, die für den Unterricht erforderlich sind.
 - Exportierte Dateien und heruntergeladene Dokumente sind wie andere Schülerunterlagen zu schützen.
 - **[weitere Regelungen der Schule]**

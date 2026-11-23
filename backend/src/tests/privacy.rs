@@ -403,7 +403,23 @@ async fn read_everything(log_reads: bool) -> (String, String) {
         )
         .await;
 
+    let homework = teacher
+        .call(
+            &format!("{prefix}/homework"),
+            "POST",
+            json!({"subject_id":subject,"title":"Übung","due_date":"2026-11-05"}),
+            200,
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
     teacher.get(&format!("{prefix}/pupil-history")).await;
+    teacher
+        .get(&format!("{prefix}/attendance/2026-10-29"))
+        .await;
+    teacher.get(&format!("{prefix}/homework/{homework}")).await;
     teacher.get(&format!("{prefix}/notes")).await;
     teacher
         .get(&format!("/lessons/{lesson}/performances"))
@@ -436,6 +452,9 @@ async fn reads_of_pupil_data_are_logged_with_opaque_ids_only() {
     for route in [
         "/api/classrooms/{class}/pupil-history",
         "/api/classrooms/{class}/notes",
+        "/api/classrooms/{class}/workspace",
+        "/api/classrooms/{class}/attendance/{date}",
+        "/api/classrooms/{class}/homework/{homework}",
         "/api/lessons/{lesson}/performances",
         "/api/parent-conferences",
         "/api/parent-conferences/{id}/documents",
@@ -453,7 +472,7 @@ async fn reads_of_pupil_data_are_logged_with_opaque_ids_only() {
         };
         assert!(line.contains(&format!("classroom_id={expected}")), "{line}");
     }
-    assert_eq!(reads.len(), 6, "{logs}");
+    assert_eq!(reads.len(), 9, "{logs}");
     for secret in [
         "Geheimname",
         "GEHEIMER_NOTIZINHALT",

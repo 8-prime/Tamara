@@ -7,7 +7,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{MatchedPath, Path, State},
     http::StatusCode,
 };
 use serde::Deserialize;
@@ -29,11 +29,13 @@ pub(crate) struct AttendanceChanges {
 pub(super) async fn list(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path((class, date)): Path<(String, String)>,
 ) -> Result<Json<Vec<Attendance>>> {
     s.auth.member(&s.db, &class, &t.id).await?;
     check_date(&date)?;
     let records = s.db.attendance(&class, &date).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
     Ok(Json(records))
 }
 

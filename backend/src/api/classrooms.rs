@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::StatusCode,
 };
 use serde::Deserialize;
@@ -62,10 +62,12 @@ pub(super) async fn create_class(
 pub(super) async fn workspace(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path(class): Path<String>,
     Query(q): Query<WorkspaceQuery>,
 ) -> Result<Json<Value>> {
     let role = s.auth.member(&s.db, &class, &t.id).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
     let students = s.db.students(&class).await?;
     let periods = s.db.periods(&class).await?;
     let period = q
