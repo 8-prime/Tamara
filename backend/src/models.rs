@@ -11,14 +11,58 @@ pub(crate) struct Teacher {
     pub(crate) is_admin: bool,
 }
 
+/// A registration code as administrators see it; never contains the code or its hash.
 #[derive(Serialize, FromRow)]
 pub(crate) struct Invitation {
     pub(crate) id: String,
     pub(crate) label: String,
+    /// `single` or `reusable`.
+    pub(crate) kind: String,
     pub(crate) created_at: i64,
+    pub(crate) valid_from: i64,
     pub(crate) expires_at: i64,
-    pub(crate) used_at: Option<i64>,
+    /// `None` means unlimited (reusable codes only).
+    pub(crate) max_uses: Option<i64>,
+    pub(crate) uses: i64,
     pub(crate) revoked: bool,
+    pub(crate) revoked_at: Option<i64>,
+    /// `scheduled`, `active`, `expired`, `revoked` or `exhausted`.
+    pub(crate) status: String,
+    #[sqlx(skip)]
+    pub(crate) redemptions: Vec<Redemption>,
+}
+
+/// An account that registered with a code. Deleted accounts keep the row without a name.
+#[derive(Serialize, FromRow)]
+pub(crate) struct Redemption {
+    #[serde(skip)]
+    pub(crate) token_id: String,
+    pub(crate) teacher_id: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) redeemed_at: i64,
+}
+
+/// Outcome of a registration attempt. Rejections carry the precise reason for
+/// the security log only; callers always see the same generic message.
+pub(crate) enum Registration {
+    Registered {
+        teacher: Teacher,
+        invitation: Option<String>,
+    },
+    Rejected {
+        invitation: Option<String>,
+        reason: &'static str,
+    },
+}
+
+/// A validated request to issue a registration code.
+pub(crate) struct NewInvitation {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) reusable: bool,
+    pub(crate) valid_from: i64,
+    pub(crate) expires_at: i64,
+    pub(crate) max_uses: Option<i64>,
 }
 
 #[derive(Serialize, FromRow)]

@@ -2,8 +2,9 @@ use super::Database;
 use super::usage::{Metric, count};
 use crate::{
     error::{Error, ErrorKind, Result, bad, missing},
-    models::{Account, Invitation, Teacher},
+    models::{Account, Invitation, NewInvitation, Redemption, Registration, Teacher},
 };
+use std::collections::HashMap;
 
 impl Database {
     pub(crate) async fn teacher_count(&self) -> Result<i64> {
@@ -87,14 +88,34 @@ impl Database {
         Ok(())
     }
 
+    /// Whether a code could currently be redeemed: a cheap, non-authoritative
+    /// check that spares the password hash for codes that cannot succeed.
+    /// `register_teacher` repeats it inside its transaction.
+    pub(crate) async fn invitation_state(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<(String, String)>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT id, {STATUS} AS status FROM ({CODES}) WHERE token_hash=?"
+        ))
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Creates an account. The first account needs the setup code and becomes
+    /// administrator; all later accounts redeem a registration code. Uses are
+    /// counted inside the immediate transaction, so concurrent registrations
+    /// cannot exceed a code's limit.
     pub(crate) async fn register_teacher(
         &self,
         name: String,
         email: String,
         password_hash: String,
-        token_hash: &str,
+        setup_token_hash: &str,
+        invitation_hash: &str,
         setup_hash: Option<&str>,
-    ) -> Result<Teacher> {
+    ) -> Result<Registration> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
@@ -104,25 +125,32 @@ impl Database {
         .await?;
         let is_admin = count == 0;
         let invitation: Option<String> = if is_admin {
-            if setup_hash != Some(token_hash) {
+            if setup_hash != Some(setup_token_hash) {
                 return Err(bad("Der Einrichtungscode ist nicht gültig."));
             }
             None
         } else {
-            Some(
-                sqlx::query_scalar::<_, String>(
-                    "SELECT id
-                     FROM registration_tokens
-                     WHERE token_hash=? AND used_by IS NULL
-                         AND revoked=0 AND expires_at>unixepoch()",
-                )
-                .bind(token_hash)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| {
-                    bad("Der Registrierungscode ist ungültig, abgelaufen oder bereits verwendet.")
-                })?,
-            )
+            let state: Option<(String, String)> = sqlx::query_as(&format!(
+                "SELECT id, {STATUS} AS status FROM ({CODES}) WHERE token_hash=?"
+            ))
+            .bind(invitation_hash)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match state {
+                Some((id, status)) if status == "active" => Some(id),
+                Some((id, status)) => {
+                    return Ok(Registration::Rejected {
+                        invitation: Some(id),
+                        reason: rejection_reason(&status),
+                    });
+                }
+                None => {
+                    return Ok(Registration::Rejected {
+                        invitation: None,
+                        reason: "unknown",
+                    });
+                }
+            }
         };
         let t = Teacher {
             id: crate::util::id(),
@@ -141,57 +169,87 @@ impl Database {
         .bind(is_admin)
         .execute(&mut *tx)
         .await?;
-        if let Some(invitation) = invitation {
+        if let Some(invitation) = &invitation {
             sqlx::query(
-                "UPDATE registration_tokens
-                 SET used_by=?, used_at=unixepoch()
-                 WHERE id=?",
+                "INSERT INTO registration_redemptions(token_id, teacher_id)
+                 VALUES(?, ?)",
             )
-            .bind(&t.id)
             .bind(invitation)
+            .bind(&t.id)
             .execute(&mut *tx)
             .await?;
         }
         super::usage::count(&mut *tx, Metric::TeacherRegistered, 1).await?;
         tx.commit().await?;
-        Ok(t)
+        Ok(Registration::Registered {
+            teacher: t,
+            invitation,
+        })
     }
 
     pub(crate) async fn invitations(&self) -> Result<Vec<Invitation>> {
-        Ok(sqlx::query_as(
-            "SELECT id, label, created_at, expires_at, used_at, revoked
-             FROM registration_tokens
-             ORDER BY created_at DESC, rowid DESC",
+        let mut codes: Vec<Invitation> = sqlx::query_as(&format!(
+            "SELECT id, label, kind, created_at, valid_from, expires_at, max_uses, uses,
+                 revoked, revoked_at, {STATUS} AS status
+             FROM ({CODES})
+             ORDER BY created_at DESC, seq DESC"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        let redemptions: Vec<Redemption> = sqlx::query_as(
+            "SELECT r.token_id, r.teacher_id, t.name, r.redeemed_at
+             FROM registration_redemptions r
+             LEFT JOIN teachers t ON t.id=r.teacher_id
+             ORDER BY r.redeemed_at, r.id",
         )
         .fetch_all(&self.pool)
-        .await?)
+        .await?;
+        let mut by_code: HashMap<String, Vec<Redemption>> = HashMap::new();
+        for redemption in redemptions {
+            by_code
+                .entry(redemption.token_id.clone())
+                .or_default()
+                .push(redemption);
+        }
+        for code in &mut codes {
+            code.redemptions = by_code.remove(&code.id).unwrap_or_default();
+        }
+        Ok(codes)
     }
 
     pub(crate) async fn create_invitation(
         &self,
-        id: &str,
-        label: &str,
+        code: &NewInvitation,
         token_hash: &str,
         teacher: &str,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO registration_tokens(id, label, token_hash, created_by, expires_at)
-             VALUES(?, ?, ?, ?, unixepoch()+604800)",
+            "INSERT INTO registration_tokens(id, label, token_hash, created_by, kind,
+                 valid_from, expires_at, max_uses)
+             VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(id)
-        .bind(label)
+        .bind(&code.id)
+        .bind(&code.label)
         .bind(token_hash)
         .bind(teacher)
+        .bind(if code.reusable { "reusable" } else { "single" })
+        .bind(code.valid_from)
+        .bind(code.expires_at)
+        .bind(code.max_uses)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
+    /// Revokes a code that is not already revoked or used up. Previous
+    /// redemptions and the accounts they created are unaffected.
     pub(crate) async fn revoke_invitation(&self, id: &str) -> Result<()> {
         if sqlx::query(
             "UPDATE registration_tokens
-             SET revoked=1
-             WHERE id=? AND used_by IS NULL",
+             SET revoked=1, revoked_at=unixepoch()
+             WHERE id=? AND revoked=0
+                 AND (max_uses IS NULL OR max_uses >
+                     (SELECT COUNT(*) FROM registration_redemptions WHERE token_id=registration_tokens.id))",
         )
         .bind(id)
         .execute(&self.pool)
@@ -202,6 +260,29 @@ impl Database {
             return Err(missing());
         }
         Ok(())
+    }
+}
+
+/// Every code with its number of redemptions (`uses`) and insertion order (`seq`).
+const CODES: &str = "SELECT t.*, t.rowid AS seq,
+     (SELECT COUNT(*) FROM registration_redemptions r WHERE r.token_id=t.id) AS uses
+     FROM registration_tokens t";
+/// A code's precise state; only `active` codes can be redeemed. The validity
+/// window includes `valid_from` and excludes `expires_at`.
+const STATUS: &str = "CASE
+     WHEN revoked=1 THEN 'revoked'
+     WHEN max_uses IS NOT NULL AND uses>=max_uses THEN 'exhausted'
+     WHEN expires_at<=unixepoch() THEN 'expired'
+     WHEN valid_from>unixepoch() THEN 'scheduled'
+     ELSE 'active' END";
+
+fn rejection_reason(status: &str) -> &'static str {
+    match status {
+        "revoked" => "revoked",
+        "exhausted" => "exhausted",
+        "expired" => "expired",
+        "scheduled" => "not_yet_valid",
+        _ => "unknown",
     }
 }
 
@@ -278,11 +359,15 @@ impl Database {
                 .execute(&mut *tx)
                 .await?;
         }
-        sqlx::query("DELETE FROM registration_tokens WHERE created_by=? OR used_by=?")
-            .bind(target)
-            .bind(target)
-            .execute(&mut *tx)
-            .await?;
+        // Codes issued by the deleted account stop working. Redemption records
+        // stay for the audit trail; their account reference becomes null.
+        sqlx::query(
+            "UPDATE registration_tokens SET revoked=1, revoked_at=unixepoch()
+             WHERE created_by=? AND revoked=0",
+        )
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM teachers WHERE id=?")
             .bind(target)
             .execute(&mut *tx)

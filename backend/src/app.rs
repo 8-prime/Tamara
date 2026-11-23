@@ -42,9 +42,12 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
     let (shutdown, receiver) = tokio::sync::watch::channel(false);
     let backup_task = s.backups.as_ref().unwrap().clone().start(receiver);
     tracing::info!("Tamara is ready at http://{addr}");
-    let result = axum::serve(listener, api::routes(s))
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+    let result = axum::serve(
+        listener,
+        api::routes(s).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
     shutdown.send(true)?;
     backup_task.await?;
     result?;

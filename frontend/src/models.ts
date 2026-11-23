@@ -8,13 +8,25 @@ export const TeacherSchema = z.object({
   is_admin: z.boolean(),
 });
 export type Teacher = z.infer<typeof TeacherSchema>;
+export const RedemptionSchema = z.object({
+  teacher_id: z.string().nullable(),
+  name: z.string().nullable(),
+  redeemed_at: z.number(),
+});
+export type Redemption = z.infer<typeof RedemptionSchema>;
 export const InvitationSchema = z.object({
   id: z.string(),
   label: z.string(),
+  kind: z.enum(["single", "reusable"]),
   created_at: z.number(),
+  valid_from: z.number(),
   expires_at: z.number(),
-  used_at: z.number().nullable(),
+  max_uses: z.number().nullable(),
+  uses: z.number(),
   revoked: z.boolean(),
+  revoked_at: z.number().nullable(),
+  status: z.enum(["scheduled", "active", "expired", "revoked", "exhausted"]),
+  redemptions: RedemptionSchema.array(),
 });
 export type Invitation = z.infer<typeof InvitationSchema>;
 export const ClassroomSchema = z.object({
@@ -209,7 +221,15 @@ export type HomeworkDetail = z.infer<typeof HomeworkDetailSchema>;
 export const TaskDetailSchema = z.object({task: ClassTaskSchema, pupils: TaskPupilSchema.array()});
 export const CatalogSchema = z.object({criteria: CriterionSchema.array()});
 export const IdSchema = z.object({id: z.string()});
-export const InvitationResultSchema = z.object({id: z.string(), token: z.string(), expires_in_days: z.number()});
+export const InvitationResultSchema = z.object({
+  id: z.string(),
+  token: z.string(),
+  kind: z.enum(["single", "reusable"]),
+  valid_from: z.number(),
+  expires_at: z.number(),
+  max_uses: z.number().nullable(),
+});
+export type InvitationResult = z.infer<typeof InvitationResultSchema>;
 export const AuthStatusSchema = z.object({setup_required: z.boolean()});
 export type ErrorHandler = (error: unknown) => void;
 

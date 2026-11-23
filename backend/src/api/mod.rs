@@ -13,6 +13,9 @@ mod parent_conferences;
 mod pupil_history;
 mod teaching;
 
+#[cfg(test)]
+pub(crate) use auth::client_ip;
+
 use crate::{
     error::{Error, ErrorKind},
     state::AppState,

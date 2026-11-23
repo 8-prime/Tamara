@@ -18,6 +18,63 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 pub(crate) struct NewInvitation {
     pub(crate) label: String,
+    /// `single` (default) or `reusable`.
+    pub(crate) kind: Option<String>,
+    /// Unix seconds; defaults to now.
+    pub(crate) valid_from: Option<i64>,
+    /// Unix seconds; defaults to seven days after `valid_from`.
+    pub(crate) expires_at: Option<i64>,
+    /// Reusable codes only; omitted means unlimited.
+    pub(crate) max_uses: Option<i64>,
+}
+
+const DAY: i64 = 86_400;
+/// Longest validity window of any code, and how far ahead a code may start.
+pub(crate) const MAX_VALIDITY_DAYS: i64 = 90;
+pub(crate) const MAX_USES: i64 = 1000;
+
+fn invitation_command(c: NewInvitation, now: i64) -> Result<crate::models::NewInvitation> {
+    let label = text(&c.label, "Bezeichnung", 120)?;
+    let reusable = match c.kind.as_deref().unwrap_or("single") {
+        "single" => false,
+        "reusable" => true,
+        _ => return Err(bad("Bitte einmalig oder mehrfach verwendbar wählen.")),
+    };
+    // A start in the past (e.g. the current minute from a date picker) means now.
+    let valid_from = c.valid_from.unwrap_or(now).max(now);
+    if valid_from > now + MAX_VALIDITY_DAYS * DAY {
+        return Err(bad(
+            "Der Code kann höchstens 90 Tage im Voraus gültig werden.",
+        ));
+    }
+    let expires_at = c.expires_at.unwrap_or(valid_from + 7 * DAY);
+    if expires_at <= valid_from {
+        return Err(bad("„Gültig bis“ muss nach „Gültig ab“ liegen."));
+    }
+    if expires_at - valid_from > MAX_VALIDITY_DAYS * DAY {
+        return Err(bad("Ein Code kann höchstens 90 Tage gültig sein."));
+    }
+    let max_uses = match (reusable, c.max_uses) {
+        (false, None | Some(1)) => Some(1),
+        (false, Some(_)) => {
+            return Err(bad("Einmalige Codes können nur einmal verwendet werden."));
+        }
+        (true, None) => None,
+        (true, Some(n)) if (1..=MAX_USES).contains(&n) => Some(n),
+        (true, Some(_)) => {
+            return Err(bad(
+                "Die Höchstzahl an Registrierungen muss zwischen 1 und 1000 liegen.",
+            ));
+        }
+    };
+    Ok(crate::models::NewInvitation {
+        id: id(),
+        label,
+        reusable,
+        valid_from,
+        expires_at,
+        max_uses,
+    })
 }
 
 pub(super) async fn create_backup(
@@ -47,13 +104,27 @@ pub(super) async fn create_invitation(
     Administrator(t): Administrator,
     Json(c): Json<NewInvitation>,
 ) -> Result<Json<Value>> {
-    let label = text(&c.label, "Bezeichnung", 120)?;
-    let token = crate::auth::token();
-    let id = id();
-    s.db.create_invitation(&id, &label, &crate::auth::hash(&token), &t.id)
+    let code = invitation_command(c, crate::util::now() as i64)?;
+    // Single-use codes keep the long hexadecimal format; reusable codes are
+    // grouped for reading aloud and typing. Both are shown only in this response.
+    let token = if code.reusable {
+        crate::auth::join_code()
+    } else {
+        crate::auth::token()
+    };
+    s.db.create_invitation(&code, &crate::auth::invitation_hash(&token), &t.id)
         .await?;
-    tracing::info!(target: "tamara::security", event="invitation_created", actor_id=%t.id, invitation_id=%id);
-    Ok(Json(json!({"id":id,"token":token,"expires_in_days":7})))
+    let kind = if code.reusable { "reusable" } else { "single" };
+    tracing::info!(target: "tamara::security", event="invitation_created", actor_id=%t.id, invitation_id=%code.id, kind, max_uses=code.max_uses);
+    Ok(Json(json!({
+        "id": code.id,
+        "token": token,
+        "kind": kind,
+        "valid_from": code.valid_from,
+        "expires_at": code.expires_at,
+        "max_uses": code.max_uses,
+        "expires_in_days": (code.expires_at - code.valid_from) / DAY,
+    })))
 }
 
 pub(super) async fn revoke_invitation(

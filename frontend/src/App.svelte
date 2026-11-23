@@ -15,6 +15,7 @@
     Assessment,
     Teacher,
     Invitation,
+    InvitationResult,
     Classroom,
     Lesson,
     Criterion,
@@ -40,13 +41,15 @@
   import Teaching from "./Teaching.svelte";
   import Tasks from "./Tasks.svelte";
   import Usage from "./Usage.svelte";
+  import JoinCodes from "./JoinCodes.svelte";
+  import { codeFromFragment, codeRequest, newDraft, type CodeDraft } from "./join-codes.ts";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
   let feature = $state("dashboard");
   let accountOpen = $state(false), resetToken = $state("");
   function clearAccount() {
     clearMemory(); loadVersion++;
     teacher = null; workspace = null; classrooms = []; catalog = [];
-    invitations = []; invitationToken = ""; classId = ""; periodId = "";
+    invitations = []; createdCode = null; classId = ""; periodId = "";
     accountOpen = false; password = ""; email = ""; notice = ""; error = "";
     window.history.replaceState({}, "", "/");
   }
@@ -70,7 +73,8 @@
     setupRequired = $state(false),
     registrationToken = $state("");
   let invitations = $state<Invitation[]>([]),
-    invitationToken = $state("");
+    createdCode = $state<InvitationResult | null>(null),
+    codeDraft = $state<CodeDraft>(newDraft(Math.floor(Date.now() / 1000)));
   let backupCreated = $state(false);
   let email = $state(""),
     password = $state(""),
@@ -222,6 +226,14 @@
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       resetToken = fragment.get("reset-password") || "";
       if (resetToken) window.history.replaceState({}, "", window.location.pathname);
+      // Join links (/register#code=…) prefill registration; the code never
+      // stays in the address bar or history.
+      const joinCode = resetToken ? "" : codeFromFragment(window.location.hash);
+      if (joinCode || window.location.pathname === "/register") {
+        window.history.replaceState({}, "", "/");
+        if (joinCode) registrationToken = joinCode;
+        authMode = "register";
+      }
       await removeLegacyStorage();
       if (resetToken) { clearMemory(); return; }
       const status = await api(AuthStatusSchema, "/auth/status");
@@ -565,7 +577,8 @@
     fieldNames = "";
     fieldEmail = "";
     fieldSource = "";
-    invitationToken = "";
+    createdCode = null;
+    if (kind === "invites") codeDraft = newDraft(Math.floor(Date.now() / 1000));
     backupCreated = false;
     await tick();
     dialog?.showModal();
@@ -594,12 +607,16 @@
         return;
       }
       if (modal === "invites") {
-        const r = await api(InvitationResultSchema, "/admin/invitations", {
+        const built = codeRequest(codeDraft, Math.floor(Date.now() / 1000));
+        if ("error" in built) {
+          error = built.error;
+          return;
+        }
+        createdCode = await api(InvitationResultSchema, "/admin/invitations", {
           method: "POST",
-          body: JSON.stringify({ label: fieldName }),
+          body: JSON.stringify(built.request),
         });
-        invitationToken = r.token;
-        fieldName = "";
+        codeDraft = newDraft(Math.floor(Date.now() / 1000));
         invitations = await api(InvitationSchema.array(), "/admin/invitations");
         busy = false;
         return;
@@ -1900,48 +1917,13 @@
             Die Datenbanksicherung wurde erfolgreich auf dem Server erstellt.
           </div>
         {/if}
-      {:else if modal === "invites"}<p>
-          Erstelle einen einmaligen Code für eine neue Lehrkraft. Codes sind
-          sieben Tage gültig. Der vollständige Code wird nur direkt nach dem
-          Erstellen angezeigt.
-        </p>
-        <label
-          >Bezeichnung<input
-            bind:value={fieldName}
-            required
-            maxlength="120"
-            placeholder="z. B. Neue Kollegin"
-          /></label
-        >{#if invitationToken}<div class="info-box">
-            Kopiere diesen Code und gib ihn an die eingeladene Lehrkraft weiter.
-          </div>
-          <div class="invitation-token" aria-label="Neuer Registrierungscode">
-            {invitationToken}
-          </div>{/if}
-        <div class="invite-list">
-          {#each invitations as inv}<div class="collaborator">
-              <div>
-                <strong>{inv.label}</strong><small
-                  >{inv.used_at
-                    ? "Verwendet"
-                    : inv.revoked
-                      ? "Widerrufen"
-                      : inv.expires_at * 1000 < Date.now()
-                        ? "Abgelaufen"
-                        : "Gültig bis " +
-                          new Date(inv.expires_at * 1000).toLocaleDateString(
-                            "de-DE",
-                          )}</small
-                >
-              </div>
-              {#if !inv.used_at && !inv.revoked && inv.expires_at * 1000 > Date.now()}<button
-                  type="button"
-                  class="text-button danger-text"
-                  onclick={() => revokeInvitation(inv.id)}
-                  disabled={busy}>Widerrufen</button
-                >{/if}
-            </div>{/each}
-        </div>
+      {:else if modal === "invites"}<JoinCodes
+          bind:draft={codeDraft}
+          {invitations}
+          created={createdCode}
+          {busy}
+          onrevoke={revokeInvitation}
+        />
       {:else if modal === "class"}<p>
           Ein gemeinsamer Ort für deine Klasse und ihre Lernentwicklung.
         </p>
