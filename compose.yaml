@@ -5,6 +5,9 @@ services:
       - "3000:3000"
     volumes:
       - tamara-data:/data
+    environment:
+      # age public key(s) for encrypted backups; without one, backups are disabled.
+      TAMARA_BACKUP_RECIPIENTS: ${TAMARA_BACKUP_RECIPIENTS:-}
     restart: unless-stopped
 
 volumes:

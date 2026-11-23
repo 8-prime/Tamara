@@ -19,6 +19,43 @@ async fn shutdown_signal() {
     }
 }
 
+fn setting(name: &str) -> std::result::Result<Option<String>, Box<dyn std::error::Error>> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(format!("{name}: {error}").into()),
+    }
+}
+
+/// Reads the backup settings. Invalid values stop startup instead of
+/// silently falling back to unencrypted or unbounded backups.
+fn backup_config() -> std::result::Result<db::backup::BackupConfig, Box<dyn std::error::Error>> {
+    let recipients = match (
+        setting("TAMARA_BACKUP_RECIPIENTS")?,
+        setting("TAMARA_BACKUP_RECIPIENTS_FILE")?,
+    ) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "Set either TAMARA_BACKUP_RECIPIENTS or TAMARA_BACKUP_RECIPIENTS_FILE, not both"
+                    .into(),
+            );
+        }
+        (Some(recipients), None) => Some(recipients),
+        (None, Some(path)) => Some(
+            std::fs::read_to_string(&path)
+                .map_err(|error| format!("TAMARA_BACKUP_RECIPIENTS_FILE {path:?}: {error}"))?,
+        ),
+        (None, None) => None,
+    };
+    db::backup::BackupConfig::new(
+        recipients.as_deref(),
+        setting("TAMARA_BACKUP_ALLOW_UNENCRYPTED")?.as_deref(),
+        setting("TAMARA_BACKUP_RETENTION_DAYS")?.as_deref(),
+        setting("TAMARA_MANUAL_BACKUP_RETENTION_DAYS")?.as_deref(),
+    )
+    .map_err(|error| error.to_string().into())
+}
+
 pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -29,10 +66,12 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/tamara.sqlite".into());
     let (db, database_path) = db::connect(&url).await?;
     let setup_hash = auth::setup_hash(&db).await?;
+    let backup_config = backup_config()?;
     let s = AppState {
         backups: Some(Arc::new(db::backup::Backups::new(
             db.clone(),
             &database_path,
+            backup_config,
         ))),
         db,
         auth: auth::Auth::new(setup_hash),

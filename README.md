@@ -184,6 +184,13 @@ Review the generated labels, levels, and rendered cross positions before changin
 | `TAMARA_SETUP_TOKEN` | Generated and printed on first run | Initial admin setup only; at least 24 characters. |
 | `TAMARA_FRONTEND_DIR` | `frontend/dist` | Built frontend directory. |
 | `RUST_LOG` | `tamara=info,tower_http=info` | Logging filter. |
+| `TAMARA_BACKUP_RECIPIENTS` | None (backups disabled) | One or more age X25519 public keys (`age1…`), separated by commas or newlines. Backups are encrypted to every key. |
+| `TAMARA_BACKUP_RECIPIENTS_FILE` | None | Alternative to the previous variable: path to an age recipients file (one key per line, `#` comments allowed). Setting both is an error. |
+| `TAMARA_BACKUP_ALLOW_UNENCRYPTED` | `0` | `1` writes **unencrypted** `.zip` backups when no recipient is configured. Local development only, never in production. |
+| `TAMARA_BACKUP_RETENTION_DAYS` | `7` | Days to keep nightly archives (1–3650). |
+| `TAMARA_MANUAL_BACKUP_RETENTION_DAYS` | `30` | Days to keep manually created archives (1–3650). |
+
+Invalid backup settings (a malformed key, a private key instead of a public one, an unreadable recipients file, a retention outside the range) stop the server at startup.
 
 Passwords use Argon2id. Sessions use random opaque tokens, stored hashed, with Secure/HttpOnly/SameSite=Strict cookies and seven-day expiry. State-changing API calls require `X-Tamara-Request: 1`; there is no cross-origin API access. Sharing checks also guard PDF exports. Bulk grading and period copies are transactional; invitation redemption is serialized with an immediate transaction. Login attempts are throttled per email in memory.
 
@@ -201,7 +208,7 @@ The avatar and name in the top bar open the account menu: **Mein Konto**, **Kont
 
 **Administration → Konten verwalten** (`/accounts`) is a page listing registered accounts with role, owned-class count and registration date. It can be searched by name or email, filtered by role and sorted by name or newest registration. Each account's **⋯** menu changes its login email, issues a password reset link, grants/revokes administrator rights or deletes the account. Administrators change their own email under **Mein Konto**, with their password. The last administrator cannot be deleted or demoted; appoint another administrator first.
 
-Deletion requires the acting user's current password and a confirmation preview listing the target account's owned classes and pupil counts. It permanently removes the account, sessions, password reset tokens, associated invitations, private conference notes and all owned classes with their pupil records, worksheets, tasks, lessons and assessments, including classes shared with colleagues. Records in other teachers' classes remain, with the deleted account's author/schedule references set to null; this does not redact names typed into other people's free-text records. Changes to the owned-class list invalidate the confirmation. All deletion writes commit or roll back together. Existing backup archives are unchanged; retention and encryption remain separate deployment decisions.
+Deletion requires the acting user's current password and a confirmation preview listing the target account's owned classes and pupil counts. It permanently removes the account, sessions, password reset tokens, associated invitations, private conference notes and all owned classes with their pupil records, worksheets, tasks, lessons and assessments, including classes shared with colleagues. Records in other teachers' classes remain, with the deleted account's author/schedule references set to null; this does not redact names typed into other people's free-text records. Changes to the owned-class list invalidate the confirmation. All deletion writes commit or roll back together. Existing backup archives are not changed; deleted data remains in them until they expire (see [Database backups](#database-backups)).
 
 Administrators issue a **Passwort zurücksetzen** link and pass it privately to the intended teacher. Links expire after one hour, work once, and replace any previous link for the account. Only SHA-256 token hashes are stored. The link carries its token in a URL fragment, which is removed from the address bar when the reset screen loads; it is not sent in a URL/query string to the proxy. Completing a reset revokes all account sessions and requires a fresh login. An old login that finishes concurrently cannot create a session with the superseded password. Email delivery is not implemented. If the only administrator loses access, recovery requires trusted server-operator intervention; there is no public reset-link issuance endpoint.
 
@@ -215,11 +222,52 @@ Keep application/proxy logs private, avoid logging request bodies or credentials
 
 ## Database backups
 
-Administrators can open **Administration → Datenbank sichern** and select **Sicherung erstellen**. The server creates a ZIP containing a standalone `database.sqlite` snapshot of the entire database, including committed WAL data, using SQLite's `VACUUM INTO`. The running application can continue to be used during the snapshot. The completed archive is published atomically; errors are reported in the dialog and server logs.
+Administrators can open **Administration → Datenbank sichern** and select **Sicherung erstellen**. The server takes a standalone `database.sqlite` snapshot of the entire database, including committed WAL data, using SQLite's `VACUUM INTO`, puts it in a ZIP and encrypts the ZIP with [age](https://age-encryption.org) to the configured public keys. The running application can continue to be used during the snapshot. The dialog also shows whether encryption is active, how many keys are configured, the retention periods and when the last automatic backup was written.
 
-Archives live in a private directory beside the database: for `data/tamara.sqlite`, this is `data/tamara.sqlite.backups/`, with separate `manual/` and `automatic/` subdirectories. On Unix these directories are created with mode `0700`. This location is outside the frontend's served directory and remains in the persistent data volume in Docker. `POST /api/admin/backups` requires an administrator session and the mutation header, returns `204` after completion, and exposes no filenames or paths. There is no backup listing or download API.
+### Encryption
 
-The backend creates one automatic backup per night at **02:00 UTC** while running, checking once a minute. On startup it catches up the latest missed nightly backup, rather than generating archives for every missed day. Automatic archives older than seven days are removed after a successful backup; at most seven are retained. Stable nightly filenames avoid duplicates on restart. Failures are logged and retried after a minute. Manual archives are never removed by automatic retention. Shutdown waits for an in-progress nightly backup to finish. Importing/restoring through the application is not implemented.
+Archives are written as `*.zip.age` and encrypted to the X25519 public keys in `TAMARA_BACKUP_RECIPIENTS` (or `TAMARA_BACKUP_RECIPIENTS_FILE`). The server only knows public keys: it cannot decrypt its own backups, so a copy of the data volume or of the backup directory does not expose pupil data. Configure more than one key (for example one per responsible person, or a second key kept in a safe) so that losing one private key does not make backups unreadable.
+
+The unencrypted snapshot and ZIP exist only briefly in a private `0700` staging directory (`.pending-…`) inside the backup directory. Encryption streams the ZIP into the age file, which is then published atomically by renaming; the staging directory is removed after success and after any error.
+
+**Without a configured key, no backups are written.** The server logs a warning at startup and once for every skipped nightly backup, the backup dialog explains that backups are disabled, and `POST /api/admin/backups` answers `503`. For local development only, `TAMARA_BACKUP_ALLOW_UNENCRYPTED=1` writes unencrypted `.zip` archives instead; the server logs a warning at startup. Do not use it in production. If keys are configured, the opt-out has no effect.
+
+Create a key pair on a trusted computer, not on the server ([age](https://github.com/FiloSottile/age) provides `age-keygen`):
+
+```sh
+age-keygen -o tamara-backup-key.txt
+# Public key: age1…   (also printed with: age-keygen -y tamara-backup-key.txt)
+```
+
+Set the printed public key as `TAMARA_BACKUP_RECIPIENTS=age1…` (`compose.yaml` passes `TAMARA_BACKUP_RECIPIENTS` from the shell or an `.env` file into the container) and restart the server. Keep `tamara-backup-key.txt` offline, for example on an encrypted USB stick in the school's safe and in a password manager; never copy it to the server. Anyone with the private key and an archive can read the whole database.
+
+### Restoring
+
+Copy the archive from the server to the trusted computer that holds the private key, then:
+
+```sh
+age -d -i tamara-backup-key.txt backup.zip.age > backup.zip
+unzip backup.zip   # extracts database.sqlite
+```
+
+Stop the server (`docker compose stop`), keep a copy of the current database, replace the database file (for example `data/tamara.sqlite`, or `/data/tamara.sqlite` in the Docker volume) with the extracted `database.sqlite`, delete any `tamara.sqlite-wal` and `tamara.sqlite-shm` files beside it, make sure the file belongs to the server user (UID `10001` in Docker), and start the server again. Restoring through the application is not implemented. Delete the decrypted `backup.zip` and `database.sqlite` copies from the trusted computer afterwards.
+
+### Location and schedule
+
+Archives live in a private directory beside the database: for `data/tamara.sqlite`, this is `data/tamara.sqlite.backups/`, with separate `manual/` and `automatic/` subdirectories. On Unix these directories are created with mode `0700`. This location is outside the frontend's served directory and remains in the persistent data volume in Docker. `POST /api/admin/backups` requires an administrator session and the mutation header, returns `204` after completion, and exposes no filenames or paths. `GET /api/admin/backups/status` (administrators only) returns `enabled`, `encrypted`, `recipients` (number of keys), `retention_days`, `manual_retention_days` and `last_automatic_backup` (Unix seconds or `null`). There is no backup listing or download API.
+
+The backend creates one automatic backup per night at **02:00 UTC** while running, checking once a minute. On startup it catches up the latest missed nightly backup, rather than generating archives for every missed day. Stable nightly filenames avoid duplicates on restart. Failures are logged and retried after a minute. Shutdown waits for an in-progress nightly backup to finish.
+
+### Retention
+
+Each scheduled check removes:
+
+- automatic archives (`automatic-<time>.zip.age`) older than `TAMARA_BACKUP_RETENTION_DAYS` (default 7), keeping at most that many. They are pruned only after the night's backup succeeded (or while backups are disabled), so failing backups do not delete the last good ones.
+- manual archives (`manual-<time>-<id>.zip.age`) older than `TAMARA_MANUAL_BACKUP_RETENTION_DAYS` (default 30), also when the nightly backup fails.
+
+Pruning only touches files matching these names, including older unencrypted `.zip` archives with the same names; other files in the backup directories are left alone. Retention runs only while the server is running.
+
+**Deleted data stays in backups until they expire.** Deleting a pupil, class or account does not change existing archives. With the default settings, deleted data remains in automatic backups for up to 7 days and in manual backups for up to 30 days after deletion, i.e. **at most 30 days** (in general the larger of the two settings, plus the time the server was not running and any period in which nightly backups failed). Copies taken off the server are outside this retention and must be deleted by whoever holds them.
 
 ## Usage statistics
 

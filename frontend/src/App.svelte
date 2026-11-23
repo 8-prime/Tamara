@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     AuthStatusSchema,
+    BackupStatusSchema,
     CatalogSchema,
     ClassroomSchema,
     IdSchema,
@@ -19,6 +20,7 @@
     Lesson,
     Criterion,
     Workspace,
+    BackupStatus,
   } from "./models.ts";
   import { onMount, tick } from "svelte";
   import { api, errorMessage, errorStatus } from "./api.ts";
@@ -71,7 +73,8 @@
     registrationToken = $state("");
   let invitations = $state<Invitation[]>([]),
     invitationToken = $state("");
-  let backupCreated = $state(false);
+  let backupCreated = $state(false),
+    backupStatus = $state<BackupStatus | null>(null);
   let email = $state(""),
     password = $state(""),
     accountName = $state("");
@@ -567,8 +570,16 @@
     fieldSource = "";
     invitationToken = "";
     backupCreated = false;
+    backupStatus = null;
     await tick();
     dialog?.showModal();
+    if (kind === "backup") {
+      try {
+        backupStatus = await api(BackupStatusSchema, "/admin/backups/status");
+      } catch (e) {
+        fail(e);
+      }
+    }
     if (kind === "invites") {
       try {
         invitations = await api(InvitationSchema.array(), "/admin/invitations");
@@ -591,6 +602,7 @@
       if (modal === "backup") {
         await api("/admin/backups", { method: "POST" });
         backupCreated = true;
+        backupStatus = await api(BackupStatusSchema, "/admin/backups/status");
         return;
       }
       if (modal === "invites") {
@@ -1885,16 +1897,50 @@
       </h2>
       {#if error}<div class="alert" role="alert">{error}</div>{/if}
       {#if modal === "backup"}
+        {#if backupStatus && !backupStatus.enabled}
+          <div class="alert" role="status">
+            Datenbanksicherungen sind deaktiviert, bis ein Schlüssel zur
+            Verschlüsselung konfiguriert ist. Es werden weder manuelle noch
+            nächtliche Sicherungen erstellt. Die Serverbetreuung muss dazu
+            TAMARA_BACKUP_RECIPIENTS mit einem öffentlichen age-Schlüssel
+            setzen.
+          </div>
+        {/if}
         <p>
-          Erstelle eine Sicherung der gesamten Datenbank. Das ZIP-Archiv wird
-          privat auf dem Server neben der Datenbank gespeichert. Manuelle
-          Sicherungen bleiben erhalten.
+          Erstelle eine Sicherung der gesamten Datenbank. Das Archiv wird
+          {backupStatus?.enabled && !backupStatus.encrypted
+            ? ""
+            : "verschlüsselt und "}privat auf dem Server neben der Datenbank
+          gespeichert. Manuelle Sicherungen werden nach
+          {backupStatus?.manual_retention_days ?? 30} Tagen automatisch gelöscht.
         </p>
         <p>
-          Automatische Sicherungen werden jede Nacht um 02:00 UTC erstellt.
-          Davon werden höchstens sieben Sicherungen für bis zu eine Woche
-          aufbewahrt.
+          Automatische Sicherungen werden jede Nacht um 02:00 UTC erstellt und
+          {backupStatus?.retention_days ?? 7} Tage aufbewahrt. Gelöschte Daten
+          bleiben bis zum Ablauf dieser Fristen in den Sicherungen enthalten.
         </p>
+        {#if backupStatus}
+          <dl class="backup-status">
+            <dt>Verschlüsselung</dt>
+            <dd>
+              {#if backupStatus.encrypted}
+                Aktiv (öffentliche Schlüssel: {backupStatus.recipients})
+              {:else if backupStatus.enabled}
+                <strong>Aus – nur für die lokale Entwicklung</strong>
+              {:else}
+                Nicht konfiguriert
+              {/if}
+            </dd>
+            <dt>Letzte automatische Sicherung</dt>
+            <dd>
+              {backupStatus.last_automatic_backup === null
+                ? "Noch keine"
+                : new Date(
+                    backupStatus.last_automatic_backup * 1000,
+                  ).toLocaleString("de-DE")}
+            </dd>
+          </dl>
+        {/if}
         {#if backupCreated}
           <div class="info-box" role="status">
             Die Datenbanksicherung wurde erfolgreich auf dem Server erstellt.
@@ -2065,7 +2111,7 @@
           >{["manage", "share", "invites", "backup"].includes(modal)
             ? "Schließen"
             : "Abbrechen"}</button
-        >{#if modal !== "manage" && !(modal === "backup" && backupCreated) && (modal !== "share" || workspace?.role === "owner")}<button
+        >{#if modal !== "manage" && !(modal === "backup" && (backupCreated || !backupStatus?.enabled)) && (modal !== "share" || workspace?.role === "owner")}<button
             class:danger={modal === "delete"}
             class="primary"
             disabled={busy}

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { api, ApiError, errorMessage, errorStatus } from "./api.ts";
-import { HomeworkDetailSchema, LessonSchema, ConferenceSchema } from "./models.ts";
+import { BackupStatusSchema, HomeworkDetailSchema, LessonSchema, ConferenceSchema } from "./models.ts";
 
 test("API validates JSON and rejects malformed or empty typed responses", async (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch");
@@ -44,4 +44,11 @@ test("domain schemas reject incomplete records and preserve nullable conference 
   assert.equal(HomeworkDetailSchema.safeParse({homework: {}, submissions: []}).success, false);
   assert.deepEqual(ConferenceSchema.parse({id: "note", classroom_id: null, date: "2026-11-03", title: null, content: ""}),
     {id: "note", classroom_id: null, date: "2026-11-03", title: null, content: ""});
+});
+
+test("backup status schema matches the admin status response", () => {
+  const status = {enabled: false, encrypted: false, recipients: 0, retention_days: 7, manual_retention_days: 30, last_automatic_backup: null};
+  assert.deepEqual(BackupStatusSchema.parse(status), status);
+  assert.equal(BackupStatusSchema.parse({...status, enabled: true, encrypted: true, recipients: 2, last_automatic_backup: 1_800_000_000}).recipients, 2);
+  assert.throws(() => BackupStatusSchema.parse({...status, recipients: undefined}));
 });

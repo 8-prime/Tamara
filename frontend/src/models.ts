@@ -210,6 +210,15 @@ export const TaskDetailSchema = z.object({task: ClassTaskSchema, pupils: TaskPup
 export const CatalogSchema = z.object({criteria: CriterionSchema.array()});
 export const IdSchema = z.object({id: z.string()});
 export const InvitationResultSchema = z.object({id: z.string(), token: z.string(), expires_in_days: z.number()});
+export const BackupStatusSchema = z.object({
+  enabled: z.boolean(),
+  encrypted: z.boolean(),
+  recipients: z.number(),
+  retention_days: z.number(),
+  manual_retention_days: z.number(),
+  last_automatic_backup: z.number().nullable(),
+});
+export type BackupStatus = z.infer<typeof BackupStatusSchema>;
 export const AuthStatusSchema = z.object({setup_required: z.boolean()});
 export type ErrorHandler = (error: unknown) => void;
 

@@ -20,19 +20,36 @@ pub(crate) struct NewInvitation {
     pub(crate) label: String,
 }
 
-pub(super) async fn create_backup(
-    State(s): State<AppState>,
-    Administrator(t): Administrator,
-) -> Result<StatusCode> {
-    let backups = s.backups.as_ref().ok_or_else(|| {
+fn backup_service(s: &AppState) -> Result<&crate::db::backup::Backups> {
+    s.backups.as_deref().ok_or_else(|| {
         Error(
             ErrorKind::Unavailable,
             "Datenbanksicherungen sind nicht verfügbar.".into(),
         )
-    })?;
+    })
+}
+
+pub(super) async fn create_backup(
+    State(s): State<AppState>,
+    Administrator(t): Administrator,
+) -> Result<StatusCode> {
+    let backups = backup_service(&s)?;
+    if !backups.enabled() {
+        return Err(Error(
+            ErrorKind::Unavailable,
+            "Datenbanksicherungen sind deaktiviert, bis ein Schlüssel zur Verschlüsselung konfiguriert ist.".into(),
+        ));
+    }
     backups.manual().await.map_err(internal)?;
     tracing::info!(target: "tamara::security", event="backup_created", actor_id=%t.id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn backup_status(
+    State(s): State<AppState>,
+    _admin: Administrator,
+) -> Result<Json<crate::db::backup::BackupStatus>> {
+    Ok(Json(backup_service(&s)?.status().await.map_err(internal)?))
 }
 
 pub(super) async fn invitations(
