@@ -7,6 +7,8 @@
     InvitationResultSchema,
     InvitationSchema,
     LessonSchema,
+    LoginResultSchema,
+    MeSchema,
     TeacherSchema,
     WorkspaceSchema,
   } from "./models.ts";
@@ -28,6 +30,8 @@
   import DropdownMenu from "./DropdownMenu.svelte";
   import { initials } from "./accounts.ts";
   import ResetPassword from "./ResetPassword.svelte";
+  import TwoFactorSettings from "./TwoFactorSettings.svelte";
+  import { isSetupRequired } from "./two-factor.ts";
   import Status from "./Status.svelte";
   import Icon from "./Icon.svelte";
   import Attendance from "./Attendance.svelte";
@@ -50,9 +54,16 @@
     teacher = null; workspace = null; classrooms = []; catalog = [];
     invitations = []; invitationToken = ""; classId = ""; periodId = "";
     accountOpen = false; password = ""; email = ""; notice = ""; error = "";
+    twoFactorSetup = false; loginChallenge = ""; secondFactorCode = "";
     window.history.replaceState({}, "", "/");
   }
-  async function refreshTeacher() { teacher = await api(TeacherSchema, "/auth/me"); }
+  /** Loads the signed-in teacher; required but missing 2FA blocks the app. */
+  async function loadMe() {
+    const me = await api(MeSchema, "/auth/me");
+    teacher = { id: me.id, name: me.name, email: me.email, is_admin: me.is_admin };
+    twoFactorSetup = me.two_factor_setup_required;
+  }
+  async function refreshTeacher() { await loadMe(); }
   async function adminRoleChanged() {
     await refreshTeacher();
     if (!teacher?.is_admin) navigate("dashboard");
@@ -67,6 +78,9 @@
   let homeworkTab = $state("open"),
     homeworkSubject = $state("");
   let teacher = $state<Teacher | null>(null),
+    twoFactorSetup = $state(false),
+    loginChallenge = $state(""),
+    secondFactorCode = $state(""),
     booting = $state(true),
     authMode = $state("login"),
     setupRequired = $state(false),
@@ -207,6 +221,10 @@
   }
   function fail(e: unknown) {
     error = errorMessage(e);
+    if (isSetupRequired(e)) {
+      twoFactorSetup = true;
+      error = "";
+    }
     if (errorStatus(e) === 401) {
       clearAccount();
       error = errorMessage(e);
@@ -229,8 +247,8 @@
       const status = await api(AuthStatusSchema, "/auth/status");
       setupRequired = status.setup_required;
       if (setupRequired) authMode = "register";
-      teacher = await api(TeacherSchema, "/auth/me");
-      await initialize();
+      await loadMe();
+      if (!twoFactorSetup) await initialize();
     } catch (e) {
       if (errorStatus(e) !== 401) error = errorMessage(e);
     } finally {
@@ -458,7 +476,7 @@
     busy = true;
     error = "";
     try {
-      teacher = await api(TeacherSchema,
+      const result = await api(LoginResultSchema,
         "/auth/" + (authMode === "login" ? "login" : "register"),
         {
           method: "POST",
@@ -473,11 +491,51 @@
       password = "";
       registrationToken = "";
       setupRequired = false;
-      await initialize();
+      if ("challenge" in result) {
+        // Correct password; no session until the second factor is confirmed.
+        loginChallenge = result.challenge;
+        secondFactorCode = "";
+        await tick();
+        document.querySelector<HTMLInputElement>("#second-factor-code")?.focus();
+        return;
+      }
+      await signedIn();
     } catch (e) {
       fail(e);
     } finally {
       busy = false;
+    }
+  }
+  async function signedIn() {
+    await loadMe();
+    if (!twoFactorSetup) await initialize();
+  }
+  async function completeLogin(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      await api(TeacherSchema, "/auth/login/second-factor", {
+        method: "POST",
+        body: JSON.stringify({ challenge: loginChallenge, code: secondFactorCode.trim() }),
+      });
+      loginChallenge = "";
+      secondFactorCode = "";
+      await signedIn();
+    } catch (e) {
+      error = errorMessage(e);
+      // Too many attempts discard the challenge: start again with the password.
+      if (errorStatus(e) === 429) loginChallenge = "";
+    } finally {
+      busy = false;
+    }
+  }
+  async function twoFactorEnabled() {
+    twoFactorSetup = false;
+    try {
+      await initialize();
+    } catch (e) {
+      fail(e);
     }
   }
   async function signout() {
@@ -858,6 +916,36 @@
       <small>Dein Werkzeug für den Schulalltag.</small>
     </section>
     <section class="auth-form-area">
+      {#if loginChallenge}
+      <form onsubmit={completeLogin} class="auth-form">
+        <span class="eyebrow">ZWEI-FAKTOR-ANMELDUNG</span>
+        <h2>Noch ein Schritt.</h2>
+        <p>Gib den sechsstelligen Code aus deiner Authenticator-App ein, oder einen deiner Wiederherstellungscodes.</p>
+        {#if error}<div class="alert" role="alert">{error}</div>{/if}
+        <label
+          >Code<input
+            id="second-factor-code"
+            bind:value={secondFactorCode}
+            autocomplete="one-time-code"
+            inputmode="text"
+            maxlength="32"
+            required
+            placeholder="123456"
+          /></label
+        ><button class="primary auth-submit" disabled={busy}>{busy ? "Einen Moment …" : "Bestätigen →"}</button>
+        <p class="auth-toggle">
+          <button
+            type="button"
+            class="text-button"
+            onclick={() => {
+              loginChallenge = "";
+              secondFactorCode = "";
+              error = "";
+            }}>Zurück zur Anmeldung</button
+          >
+        </p>
+      </form>
+      {:else}
       <form onsubmit={authenticate} class="auth-form">
         <span class="eyebrow">WILLKOMMEN BEI TAMARA</span>
         <h2>
@@ -934,6 +1022,32 @@
           >
         </p>
       </form>
+      {/if}
+    </section>
+  </main>
+{:else if twoFactorSetup}
+  <main class="auth-layout">
+    <section class="auth-story">
+      <a class="wordmark" href="/"
+        ><span class="brand-mark"><Icon name="leaf" size={29} /></span>Tamara</a
+      >
+      <div>
+        <span class="eyebrow light">KONTO SCHÜTZEN</span>
+        <h1>Zwei Faktoren.<br /><em>Mehr Schutz.</em></h1>
+        <p>Deine Schule verlangt für alle Konten eine Anmeldung mit Passwort und Authenticator-App.</p>
+      </div>
+      <small>Angemeldet als {teacher.email}</small>
+    </section>
+    <section class="auth-form-area">
+      <div class="auth-form">
+        <span class="eyebrow">ZWEI-FAKTOR-ANMELDUNG EINRICHTEN</span>
+        <h2>Bevor es weitergeht.</h2>
+        {#if error}<div class="alert" role="alert">{error}</div>{/if}
+        <TwoFactorSettings email={teacher.email} forced bind:busy onenabled={twoFactorEnabled} />
+        <p class="auth-toggle">
+          <button type="button" class="text-button" disabled={busy} onclick={signout}>Abmelden</button>
+        </p>
+      </div>
     </section>
   </main>
 {:else}

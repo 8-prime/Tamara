@@ -34,6 +34,7 @@ mod lifecycle;
 mod notes;
 mod parent_conferences;
 mod teaching;
+mod two_factor;
 mod usage;
 
 struct Client {

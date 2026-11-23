@@ -8,6 +8,7 @@ mod models;
 mod pdf;
 mod retention;
 mod state;
+mod totp;
 mod util;
 mod validation;
 

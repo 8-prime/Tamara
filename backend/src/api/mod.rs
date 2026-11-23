@@ -12,6 +12,7 @@ mod notes;
 mod parent_conferences;
 mod pupil_history;
 mod teaching;
+mod two_factor;
 
 use crate::{
     error::{Error, ErrorKind},
@@ -109,6 +110,28 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route("/auth/status", get(auth::auth_status))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
+        .route("/auth/login/second-factor", post(auth::login_second_factor))
+        .route(
+            "/auth/me/two-factor",
+            get(two_factor::status).delete(two_factor::disable),
+        )
+        .route(
+            "/auth/me/two-factor/enrollment",
+            post(two_factor::begin_enrollment),
+        )
+        .route(
+            "/auth/me/two-factor/enrollment/confirm",
+            post(two_factor::confirm_enrollment),
+        )
+        .route(
+            "/auth/me/two-factor/recovery-codes",
+            post(two_factor::regenerate_recovery_codes),
+        )
+        .route(
+            "/admin/two-factor-policy",
+            get(two_factor::policy).put(two_factor::set_policy),
+        )
+        .route("/admin/accounts/{id}/two-factor", delete(two_factor::reset))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).delete(auth::delete_account))
         .route("/auth/me/deletion", get(auth::deletion_preview))

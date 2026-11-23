@@ -5,6 +5,16 @@ use crate::{
     models::{Account, Invitation, Teacher},
 };
 
+#[derive(sqlx::FromRow)]
+pub(crate) struct SessionAccount {
+    #[sqlx(flatten)]
+    pub(crate) teacher: Teacher,
+    pub(crate) active_today: bool,
+    pub(crate) two_factor_enabled: bool,
+    /// The administrator setting; the environment override is applied in auth.
+    pub(crate) two_factor_required: bool,
+}
+
 impl Database {
     pub(crate) async fn teacher_count(&self) -> Result<i64> {
         Ok(sqlx::query_scalar(
@@ -15,28 +25,20 @@ impl Database {
         .await?)
     }
 
-    /// The session's teacher, and whether they were already active today (UTC).
-    pub(crate) async fn session_teacher(
-        &self,
-        token_hash: &str,
-    ) -> Result<Option<(Teacher, bool)>> {
-        #[derive(sqlx::FromRow)]
-        struct Row {
-            #[sqlx(flatten)]
-            teacher: Teacher,
-            active_today: bool,
-        }
-        Ok(sqlx::query_as::<_, Row>(
+    /// The session's teacher, with daily-activity and two-factor state.
+    pub(crate) async fn session_teacher(&self, token_hash: &str) -> Result<Option<SessionAccount>> {
+        Ok(sqlx::query_as::<_, SessionAccount>(
             "SELECT t.id, t.name, t.email, t.is_admin,
-             t.last_active_day IS date('now') AS active_today
+             t.last_active_day IS date('now') AS active_today,
+             EXISTS(SELECT 1 FROM totp_credentials c WHERE c.teacher_id=t.id AND c.enabled_at IS NOT NULL) AS two_factor_enabled,
+             COALESCE((SELECT value='1' FROM settings WHERE key='require_two_factor'), 0) AS two_factor_required
              FROM teachers t
              JOIN sessions s ON s.teacher_id=t.id
              WHERE s.token_hash=? AND s.expires_at>unixepoch()",
         )
         .bind(token_hash)
         .fetch_optional(&self.pool)
-        .await?
-        .map(|row| (row.teacher, row.active_today)))
+        .await?)
     }
 
     pub(crate) async fn login_account(&self, email: &str) -> Result<Option<Account>> {
@@ -207,7 +209,7 @@ impl Database {
 
 impl Database {
     pub(crate) async fn accounts(&self) -> Result<Vec<crate::models::AccountSummary>> {
-        Ok(sqlx::query_as("SELECT id,name,email,is_admin,created_at,(SELECT COUNT(*) FROM classroom_teachers WHERE teacher_id=teachers.id AND role='owner') owned_classrooms FROM teachers ORDER BY name,id").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("SELECT id,name,email,is_admin,created_at,(SELECT COUNT(*) FROM classroom_teachers WHERE teacher_id=teachers.id AND role='owner') owned_classrooms,EXISTS(SELECT 1 FROM totp_credentials WHERE teacher_id=teachers.id AND enabled_at IS NOT NULL) two_factor_enabled FROM teachers ORDER BY name,id").fetch_all(&self.pool).await?)
     }
 
     pub(crate) async fn account_deletion(
