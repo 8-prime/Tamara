@@ -8,6 +8,21 @@ export const TeacherSchema = z.object({
   is_admin: z.boolean(),
 });
 export type Teacher = z.infer<typeof TeacherSchema>;
+// GET /api/auth/me: the teacher plus two-factor state (auth::Identity).
+export const MeSchema = TeacherSchema.extend({two_factor_enabled: z.boolean(), two_factor_setup_required: z.boolean()});
+export type Me = z.infer<typeof MeSchema>;
+// POST /api/auth/login: a session (teacher) or a second-factor challenge.
+export const LoginResultSchema = z.union([
+  z.object({second_factor_required: z.literal(true), challenge: z.string()}),
+  TeacherSchema,
+]);
+export const TwoFactorStatusSchema = z.object({enabled: z.boolean(), pending: z.boolean(), recovery_codes_remaining: z.number(), required: z.boolean()});
+export type TwoFactorStatus = z.infer<typeof TwoFactorStatusSchema>;
+export const TwoFactorEnrollmentSchema = z.object({secret: z.string(), otpauth_uri: z.string(), qr_svg: z.string()});
+export type TwoFactorEnrollment = z.infer<typeof TwoFactorEnrollmentSchema>;
+export const RecoveryCodesSchema = z.object({recovery_codes: z.array(z.string())});
+export const TwoFactorPolicySchema = z.object({required: z.boolean(), required_by_environment: z.boolean()});
+export type TwoFactorPolicy = z.infer<typeof TwoFactorPolicySchema>;
 export const InvitationSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -215,7 +230,7 @@ export type ErrorHandler = (error: unknown) => void;
 
 export type LessonContext = Pick<Lesson, "classroom_id"> & Partial<Pick<Lesson, "id" | "lesson_date" | "subject_name" | "class_name">>;
 
-export const AccountSummarySchema = TeacherSchema.extend({created_at: z.number(), owned_classrooms: z.number()});
+export const AccountSummarySchema = TeacherSchema.extend({created_at: z.number(), owned_classrooms: z.number(), two_factor_enabled: z.boolean()});
 export type AccountSummary = z.infer<typeof AccountSummarySchema>;
 export const AccountDeletionSchema = z.object({id: z.string(), name: z.string(), email: z.string(), owned_classrooms: z.array(z.object({id: z.string(), name: z.string(), student_count: z.number()}))});
 export type AccountDeletion = z.infer<typeof AccountDeletionSchema>;

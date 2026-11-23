@@ -181,6 +181,7 @@ pub(crate) struct AccountSummary {
     pub(crate) is_admin: bool,
     pub(crate) created_at: i64,
     pub(crate) owned_classrooms: i64,
+    pub(crate) two_factor_enabled: bool,
 }
 #[derive(Serialize, FromRow)]
 pub(crate) struct OwnedClassroom {

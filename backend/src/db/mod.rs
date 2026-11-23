@@ -1,5 +1,5 @@
 //! SQLite queries, relational invariants and aggregate transactions.
-mod accounts;
+pub(crate) mod accounts;
 mod assessments;
 mod attendance;
 pub(crate) mod backup;
@@ -11,6 +11,7 @@ mod notes;
 mod parent_conferences;
 mod pupil_history;
 mod teaching;
+pub(crate) mod totp;
 pub(crate) mod usage;
 
 use crate::pdf;

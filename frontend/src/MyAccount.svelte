@@ -5,6 +5,7 @@
   import type { AccountDeletion, Teacher } from "./models.ts";
   import { initials } from "./accounts.ts";
   import AccountDeletionForm from "./AccountDeletionForm.svelte";
+  import TwoFactorSettings from "./TwoFactorSettings.svelte";
   interface Props {
     teacher: Teacher;
     onchange: (teacher: Teacher) => void;
@@ -213,6 +214,11 @@
         {/if}
       </section>
 
+      <section class="setting" aria-labelledby="two-factor-setting">
+        <strong id="two-factor-setting" class="setting-title">Zwei-Faktor-Anmeldung</strong>
+        <TwoFactorSettings email={teacher.email} bind:busy />
+      </section>
+
       <section class="setting danger-zone" aria-labelledby="delete-setting">
         <div class="setting-summary">
           <div>
@@ -262,6 +268,10 @@
   }
   .setting-summary small {
     font-size: 12px;
+  }
+  .setting-title {
+    display: block;
+    margin-bottom: 6px;
   }
   .setting-form {
     margin-top: 4px;

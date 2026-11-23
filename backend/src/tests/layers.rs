@@ -59,7 +59,9 @@ async fn auth_service_manages_hashed_sessions_without_http() {
         name: None,
         registration_token: None,
     };
-    let second = auth.login(&db, login()).await.unwrap();
+    let crate::auth::Login::Session(second) = auth.login(&db, login()).await.unwrap() else {
+        panic!("no second factor is set up");
+    };
     assert_ne!(second.token, session.token);
     sqlx::query("UPDATE sessions SET expires_at=unixepoch()-1")
         .execute(&pool)

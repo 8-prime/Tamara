@@ -1,6 +1,6 @@
 //! Cookie transport and request extractors; authentication policy lives in auth.
 use crate::{
-    auth::{Auth, Credentials, Session},
+    auth::{Auth, Credentials, Identity, Login, SecondFactor, Session},
     error::{Result, internal},
     models::Teacher,
     state::AppState,
@@ -17,6 +17,19 @@ use serde_json::{Value, json};
 
 pub(super) struct Authenticated(pub(super) Teacher);
 pub(super) struct Administrator(pub(super) Teacher);
+/// Signed in, but the 2FA requirement is not enforced: only for the account
+/// status and two-factor enrollment.
+pub(super) struct Identified(pub(super) Identity);
+
+impl FromRequestParts<AppState> for Identified {
+    type Rejection = crate::error::Error;
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let token = cookie(&parts.headers);
+        Ok(Self(
+            state.auth.identify(&state.db, token.as_deref()).await?,
+        ))
+    }
+}
 
 impl FromRequestParts<AppState> for Authenticated {
     type Rejection = crate::error::Error;
@@ -74,7 +87,14 @@ pub(super) async fn login(
     Json(c): Json<Credentials>,
 ) -> Result<Response> {
     let session = match s.auth.login(&s.db, c).await {
-        Ok(session) => session,
+        Ok(Login::Session(session)) => session,
+        Ok(Login::SecondFactor { challenge }) => {
+            tracing::info!(target: "tamara::security", event="second_factor_challenge_issued");
+            return Ok(
+                Json(json!({"second_factor_required": true, "challenge": challenge}))
+                    .into_response(),
+            );
+        }
         Err(error) => {
             tracing::warn!(target: "tamara::security", event="login_failed");
             return Err(error);
@@ -83,18 +103,46 @@ pub(super) async fn login(
     tracing::info!(target: "tamara::security", event="login_succeeded", actor_id=%session.teacher.id);
     session_response(session)
 }
+#[derive(Deserialize)]
+pub(super) struct SecondFactorLogin {
+    challenge: String,
+    code: String,
+}
+pub(super) async fn login_second_factor(
+    State(s): State<AppState>,
+    Json(input): Json<SecondFactorLogin>,
+) -> Result<Response> {
+    let (session, factor) = match s
+        .auth
+        .complete_login(&s.db, &input.challenge, &input.code)
+        .await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            tracing::warn!(target: "tamara::security", event="login_failed", step="second_factor");
+            return Err(error);
+        }
+    };
+    tracing::info!(
+        target: "tamara::security",
+        event="login_succeeded",
+        actor_id=%session.teacher.id,
+        recovery_code=(factor == SecondFactor::RecoveryCode)
+    );
+    session_response(session)
+}
 pub(super) async fn auth_status(State(s): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(
         json!({"setup_required": s.db.teacher_count().await? == 0}),
     ))
 }
-pub(super) async fn me(Authenticated(teacher): Authenticated) -> Json<Teacher> {
-    Json(teacher)
+pub(super) async fn me(Identified(identity): Identified) -> Json<Identity> {
+    Json(identity)
 }
 pub(super) async fn logout(State(s): State<AppState>, h: HeaderMap) -> Result<Response> {
     let token = cookie(&h);
-    if let Ok(teacher) = s.auth.authenticate(&s.db, token.as_deref()).await {
-        tracing::info!(target: "tamara::security", event="logout", actor_id=%teacher.id);
+    if let Ok(identity) = s.auth.identify(&s.db, token.as_deref()).await {
+        tracing::info!(target: "tamara::security", event="logout", actor_id=%identity.teacher.id);
     }
     s.auth.logout(&s.db, token.as_deref()).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();

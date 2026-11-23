@@ -7,6 +7,7 @@ mod error;
 mod models;
 mod pdf;
 mod state;
+mod totp;
 mod util;
 mod validation;
 
