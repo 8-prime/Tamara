@@ -47,14 +47,14 @@ def run():
             admin.call('/classrooms',status=401)
             credentials={'name':'Admin Test','email':'admin@example.test','password':'test-password-long'}
             admin.call('/auth/register','POST',credentials,status=400)
-            admin.call('/auth/register','POST',{**credentials,'registration_token':token},guard=False,status=403)
-            a=admin.call('/auth/register','POST',{**credentials,'registration_token':token})
+            admin.call('/auth/register','POST',{**credentials,'registration_token':token,'privacy_accepted':True},guard=False,status=403)
+            a=admin.call('/auth/register','POST',{**credentials,'registration_token':token,'privacy_accepted':True})
             assert a['is_admin'] is True
             assert not admin.call('/auth/status')['setup_required']
             cookies=list(admin.jar);assert cookies and cookies[0].has_nonstandard_attr('HttpOnly')
             i=admin.call('/admin/invitations','POST',{'label':'Lehrkraft'})
             public=admin.call('/admin/invitations');assert 'token' not in public[0] and 'token_hash' not in public[0]
-            c={'name':'Teacher Test','email':'teacher@example.test','password':'another-long-password','registration_token':i['token']}
+            c={'name':'Teacher Test','email':'teacher@example.test','password':'another-long-password','registration_token':i['token'],'privacy_accepted':True}
             b=teacher.call('/auth/register','POST',c);assert not b['is_admin']
             outsider.call('/auth/register','POST',{**c,'email':'reused@example.test'},status=400)
             teacher.call('/admin/invitations',status=403)

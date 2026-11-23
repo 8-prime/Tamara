@@ -84,7 +84,7 @@ def run(image):
         assert headers["Content-Type"].startswith("application/json")
         teacher, _ = call("/api/auth/register", "POST", {
             "name": "Container Admin", "email": "container@example.test",
-            "password": "container-test-password-long", "registration_token": setup_token,
+            "password": "container-test-password-long", "registration_token": setup_token, "privacy_accepted": True,
         })
         teacher = json.loads(teacher)
         assert teacher["is_admin"]
