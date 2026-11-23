@@ -27,7 +27,8 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
         )
         .init();
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/tamara.sqlite".into());
-    let (db, database_path) = db::connect(&url).await?;
+    let retention = crate::retention::Retention::from_env()?;
+    let (db, database_path) = db::connect(&url, retention).await?;
     let setup_hash = auth::setup_hash(&db).await?;
     let s = AppState {
         backups: Some(Arc::new(db::backup::Backups::new(
@@ -40,13 +41,15 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
     let addr = std::env::var("TAMARA_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let (shutdown, receiver) = tokio::sync::watch::channel(false);
-    let backup_task = s.backups.as_ref().unwrap().clone().start(receiver);
+    let backup_task = s.backups.as_ref().unwrap().clone().start(receiver.clone());
+    let lifecycle_task = db::lifecycle::start(s.db.clone(), receiver);
     tracing::info!("Tamara is ready at http://{addr}");
     let result = axum::serve(listener, api::routes(s))
         .with_graceful_shutdown(shutdown_signal())
         .await;
     shutdown.send(true)?;
     backup_task.await?;
+    lifecycle_task.await?;
     result?;
     Ok(())
 }

@@ -114,6 +114,17 @@ pub(super) async fn edit_lesson(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub(super) async fn delete_lesson(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let lesson = s.db.lesson(&id, &t.id).await?;
+    s.db.delete_lesson(&lesson).await?;
+    tracing::info!(target: "tamara::security", event="lesson_deleted", actor_id=%t.id, classroom_id=%lesson.classroom_id, lesson_id=%lesson.id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 pub(super) struct CancelSeries {
     from: String,

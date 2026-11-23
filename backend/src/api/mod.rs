@@ -142,6 +142,7 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route("/admin/invitations/{id}", delete(admin::revoke_invitation))
         .route("/admin/backups", post(admin::create_backup))
         .route("/admin/usage", get(admin::usage))
+        .route("/admin/retention", get(admin::retention))
         .route(
             "/classrooms",
             get(classrooms::classes).post(classrooms::create_class),
@@ -153,7 +154,9 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route(
             "/lessons/{lesson}",
-            get(teaching::lesson).patch(teaching::edit_lesson),
+            get(teaching::lesson)
+                .patch(teaching::edit_lesson)
+                .delete(teaching::delete_lesson),
         )
         .route(
             "/lessons/{lesson}/performances",
@@ -174,6 +177,11 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route(
             "/classrooms/{class}/tasks/{task}/completion",
             patch(teaching::complete_task),
+        )
+        .route("/classrooms/{class}", delete(classrooms::delete_class))
+        .route(
+            "/classrooms/{class}/deletion",
+            get(classrooms::deletion_preview),
         )
         .route("/classrooms/{class}/workspace", get(classrooms::workspace))
         .route(
@@ -198,7 +206,9 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route(
             "/classrooms/{class}/homework/{homework}",
-            get(homework::detail).patch(homework::edit),
+            get(homework::detail)
+                .patch(homework::edit)
+                .delete(homework::remove),
         )
         .route(
             "/classrooms/{class}/homework/{homework}/submissions",
@@ -230,6 +240,10 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route(
             "/classrooms/{class}/periods",
             post(assessments::create_period),
+        )
+        .route(
+            "/classrooms/{class}/periods/{period}",
+            delete(assessments::delete_period),
         )
         .route(
             "/classrooms/{class}/periods/{period}/assessments",

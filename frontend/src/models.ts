@@ -23,8 +23,46 @@ export const ClassroomSchema = z.object({
   school_year: z.string(),
   role: z.string(),
   student_count: z.number(),
+  deletion_on: z.string().nullable(),
+  deletion_warning: z.boolean(),
 });
 export type Classroom = z.infer<typeof ClassroomSchema>;
+export const ClassroomDeletionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  school_year: z.string(),
+  student_count: z.number(),
+  teacher_count: z.number(),
+  period_count: z.number(),
+  assessment_count: z.number(),
+  note_count: z.number(),
+  attendance_count: z.number(),
+  homework_count: z.number(),
+  worksheet_count: z.number(),
+  lesson_count: z.number(),
+  performance_count: z.number(),
+  task_count: z.number(),
+  timetable_entry_count: z.number(),
+  parent_conference_count: z.number(),
+});
+export type ClassroomDeletion = z.infer<typeof ClassroomDeletionSchema>;
+export const RetentionEntrySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  school_year: z.string(),
+  owner_name: z.string().nullable(),
+  student_count: z.number(),
+  deletion_on: z.string().nullable(),
+});
+export type RetentionEntry = z.infer<typeof RetentionEntrySchema>;
+export const RetentionOverviewSchema = z.object({
+  enabled: z.boolean(),
+  months: z.number(),
+  warning_days: z.number(),
+  upcoming: RetentionEntrySchema.array(),
+  unrecognized: RetentionEntrySchema.array(),
+});
+export type RetentionOverview = z.infer<typeof RetentionOverviewSchema>;
 export const StudentSchema = z.object({
   id: z.string(),
   name: z.string(),

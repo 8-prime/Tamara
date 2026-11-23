@@ -6,6 +6,7 @@ mod db;
 mod error;
 mod models;
 mod pdf;
+mod retention;
 mod state;
 mod util;
 mod validation;

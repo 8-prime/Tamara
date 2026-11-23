@@ -411,6 +411,26 @@
       saving = false;
     }
   }
+  async function deleteLesson(lesson: Lesson) {
+    if (
+      saving ||
+      !window.confirm(
+        `Die Stunde am ${dateLabel(lesson.lesson_date)} mit ${lesson.performance_count} erfassten Leistungen endgültig löschen? Notizen und Klassenaufgaben bleiben ohne Stundenbezug erhalten.`,
+      )
+    )
+      return;
+    saving = true;
+    try {
+      await api(`/lessons/${lesson.id}`, { method: "DELETE" });
+      selectedId = "";
+      onroute("", lesson.lesson_date);
+      await reload();
+    } catch (e) {
+      fail(e);
+    } finally {
+      saving = false;
+    }
+  }
   async function copyMaterial(h: Homework) {
     if (!contextClass) return;
     try {
@@ -981,7 +1001,11 @@
               class="text-button danger-text series-action"
               onclick={() => cancelSeries(selected)}
               disabled={saving}>Künftige Stunden dieser Serie absagen</button
-            >{/if}
+            >{/if}<button
+            class="text-button danger-text series-action"
+            onclick={() => deleteLesson(selected)}
+            disabled={saving}>Diese Stunde löschen</button
+          >
         </section>
         <section class="workspace-card lesson-tools">
           <h3>

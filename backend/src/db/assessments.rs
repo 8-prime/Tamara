@@ -23,6 +23,22 @@ impl Database {
         Ok(())
     }
 
+    /// Deletes a period with all of its assessments. Copies made from it keep
+    /// their own assessments and lose only the source reference.
+    pub(crate) async fn delete_period(&self, class: &str, period: &str) -> Result<()> {
+        if sqlx::query("DELETE FROM periods WHERE id=? AND classroom_id=?")
+            .bind(period)
+            .bind(class)
+            .execute(&self.pool)
+            .await?
+            .rows_affected()
+            != 1
+        {
+            return Err(missing());
+        }
+        Ok(())
+    }
+
     pub(crate) async fn periods(&self, class: &str) -> Result<Vec<Period>> {
         Ok(sqlx::query_as(
             "SELECT id, name, source_period_id, created_at

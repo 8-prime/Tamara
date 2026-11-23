@@ -1,12 +1,12 @@
 # Backend structure
 
-`src/main.rs` starts the application. `src/app.rs` reads configuration, wires dependencies, starts the HTTP listener and backup scheduler, and handles shutdown.
+`src/main.rs` starts the application. `src/app.rs` reads configuration, wires dependencies, starts the HTTP listener, backup scheduler and data lifecycle job, and handles shutdown.
 
 The main boundaries are:
 
 - `api/`: Axum routes, request extraction, input validation, cookies, response formatting, and HTTP error mapping. Protected handlers use `Authenticated` or `Administrator` extractors and call the auth module for classroom permissions. Handlers never run SQL or open transactions.
 - `auth.rs`: password hashing and verification, opaque session tokens, login throttling, first-run setup, and administrator/owner/member policies. It accepts ordinary Rust values and a `Database`, so it can be used without HTTP. Throttling state is shared across cloned application states; permissions and sessions are read from storage on each request.
-- `db/`: the private SQLite pool, connection settings, migrations, catalog initialization, queries, and transactions, grouped by feature. Repository methods accept shared records and commands, never Axum extractors or responses. They enforce relational invariants and own complete transactions, including invitation redemption, roster snapshots, period copies, batch writes, and homework reconciliation. `db/backup.rs` owns database snapshots and backup retention. `db/accounts.rs` owns transactional account deletion, role changes and reset-token consumption. Shared classroom authorship is nullable after account deletion.
+- `db/`: the private SQLite pool, connection settings, migrations, catalog initialization, queries, and transactions, grouped by feature. Repository methods accept shared records and commands, never Axum extractors or responses. They enforce relational invariants and own complete transactions, including invitation redemption, roster snapshots, period copies, batch writes, and homework reconciliation. `db/backup.rs` owns database snapshots and backup retention. `db/accounts.rs` owns transactional account deletion, role changes and reset-token consumption. `db/lifecycle.rs` owns the hourly retention job and expired-credential cleanup; the date policy itself is in `retention.rs`, which needs neither SQL nor HTTP. Classroom deletion (manual, account and retention) shares one cascade helper in `db/classrooms.rs`. Shared classroom authorship is nullable after account deletion.
 - `models.rs`: shared records and mutation commands. Account password hashes have a separate record type that cannot be serialized as a teacher response.
 - `error.rs`: application error categories and safe messages. Only `api/error.rs` converts these into HTTP status codes and JSON.
 - `validation.rs` and `util.rs`: shared validation and ID/time helpers. `pdf.rs` and `archive.rs` render exports from already-loaded data.

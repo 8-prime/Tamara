@@ -28,6 +28,16 @@ pub(crate) struct Classroom {
     pub(crate) school_year: String,
     pub(crate) role: String,
     pub(crate) student_count: i64,
+    #[serde(skip)]
+    pub(crate) created_at: i64,
+    #[serde(skip)]
+    pub(crate) retention_since: i64,
+    /// Automatic deletion date (`YYYY-MM-DD`), if retention applies.
+    #[sqlx(skip)]
+    pub(crate) deletion_on: Option<String>,
+    /// The deletion date is within the warning period.
+    #[sqlx(skip)]
+    pub(crate) deletion_warning: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -194,4 +204,59 @@ pub(crate) struct AccountDeletion {
     pub(crate) name: String,
     pub(crate) email: String,
     pub(crate) owned_classrooms: Vec<OwnedClassroom>,
+}
+
+/// Counts shown before a classroom is deleted. Contains no pupil names or content.
+#[derive(Serialize, FromRow)]
+pub(crate) struct ClassroomDeletion {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) school_year: String,
+    pub(crate) student_count: i64,
+    pub(crate) teacher_count: i64,
+    pub(crate) period_count: i64,
+    pub(crate) assessment_count: i64,
+    pub(crate) note_count: i64,
+    pub(crate) attendance_count: i64,
+    pub(crate) homework_count: i64,
+    pub(crate) worksheet_count: i64,
+    pub(crate) lesson_count: i64,
+    pub(crate) performance_count: i64,
+    pub(crate) task_count: i64,
+    pub(crate) timetable_entry_count: i64,
+    pub(crate) parent_conference_count: i64,
+}
+
+/// A classroom as the retention job and the admin overview see it.
+#[derive(FromRow)]
+pub(crate) struct RetentionCandidate {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) school_year: String,
+    pub(crate) created_at: i64,
+    pub(crate) retention_since: i64,
+    pub(crate) student_count: i64,
+    pub(crate) owner_name: Option<String>,
+}
+
+/// One row in the administrators' retention overview, without pupil data.
+#[derive(Serialize)]
+pub(crate) struct RetentionEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) school_year: String,
+    pub(crate) owner_name: Option<String>,
+    pub(crate) student_count: i64,
+    pub(crate) deletion_on: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RetentionOverview {
+    pub(crate) enabled: bool,
+    pub(crate) months: u32,
+    pub(crate) warning_days: i64,
+    /// Classes whose deletion date is within the warning period, soonest first.
+    pub(crate) upcoming: Vec<RetentionEntry>,
+    /// Classes whose school year is not recognized and is never deleted automatically.
+    pub(crate) unrecognized: Vec<RetentionEntry>,
 }

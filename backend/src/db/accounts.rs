@@ -267,16 +267,8 @@ impl Database {
                 "Die Klassen haben sich geändert. Bitte die Löschung erneut prüfen.".into(),
             ));
         }
-        // Deferred checking lets SQLite finish all classroom cascades even where
-        // a lesson/task/subject references another record in the same classroom.
-        sqlx::query("PRAGMA defer_foreign_keys=ON")
-            .execute(&mut *tx)
-            .await?;
         for class in classes {
-            sqlx::query("DELETE FROM classrooms WHERE id=?")
-                .bind(class)
-                .execute(&mut *tx)
-                .await?;
+            super::classrooms::remove_classroom(&mut tx, &class).await?;
         }
         sqlx::query("DELETE FROM registration_tokens WHERE created_by=? OR used_by=?")
             .bind(target)

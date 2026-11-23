@@ -3297,3 +3297,7 @@ kbd {
     flex-wrap: wrap;
   }
 }
+
+.retention-banner {
+  margin-bottom: 16px;
+}

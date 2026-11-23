@@ -176,3 +176,14 @@ pub(super) async fn usage(
     let from = q.from.unwrap_or_default();
     Ok(Json(s.db.usage(&from, &until, bucket).await?))
 }
+
+/// Classes due for automatic deletion soon and unrecognized school years.
+/// Contains class names and counts only, no pupil data.
+pub(super) async fn retention(
+    State(s): State<AppState>,
+    _admin: Administrator,
+) -> Result<Json<crate::models::RetentionOverview>> {
+    Ok(Json(
+        s.db.retention_overview(crate::util::now() as i64).await?,
+    ))
+}

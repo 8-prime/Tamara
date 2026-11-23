@@ -1,7 +1,7 @@
 use super::auth::Authenticated;
 use crate::{
     error::{Result, bad},
-    models::Classroom,
+    models::{Classroom, ClassroomDeletion},
     state::AppState,
     util::id,
     validation::{email, text},
@@ -147,5 +147,35 @@ pub(super) async fn unshare(
     }
     s.db.unshare_class(&class, &teacher).await?;
     tracing::info!(target: "tamara::security", event="classroom_sharing_revoked", actor_id=%t.id, classroom_id=%class, account_id=%teacher);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeleteClass {
+    password: String,
+    /// The pupil count shown in the confirmation preview.
+    student_count: i64,
+}
+
+pub(super) async fn deletion_preview(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path(class): Path<String>,
+) -> Result<Json<ClassroomDeletion>> {
+    s.auth.owner(&s.db, &class, &t.id).await?;
+    Ok(Json(s.db.classroom_deletion(&class).await?))
+}
+
+pub(super) async fn delete_class(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path(class): Path<String>,
+    Json(input): Json<DeleteClass>,
+) -> Result<StatusCode> {
+    s.auth.owner(&s.db, &class, &t.id).await?;
+    let proof = s.auth.confirm_password(&s.db, &t, input.password).await?;
+    s.db.delete_classroom(&t.id, &class, &proof, input.student_count)
+        .await?;
+    tracing::info!(target: "tamara::security", event="classroom_deleted", reason="owner", actor_id=%t.id, classroom_id=%class);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -144,6 +144,41 @@ impl Database {
         Ok(())
     }
 
+    /// Deletes one dated lesson and its performances. Notes and class tasks
+    /// that referenced it are kept without the lesson reference. A series
+    /// entry without remaining lessons is removed as well.
+    pub(crate) async fn delete_lesson(&self, lesson: &Lesson) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE class_tasks SET lesson_id=NULL WHERE lesson_id=? AND classroom_id=?")
+            .bind(&lesson.id)
+            .bind(&lesson.classroom_id)
+            .execute(&mut *tx)
+            .await?;
+        // student_notes.lesson_id is ON DELETE SET NULL; performances cascade.
+        if sqlx::query("DELETE FROM lessons WHERE id=? AND classroom_id=?")
+            .bind(&lesson.id)
+            .bind(&lesson.classroom_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            != 1
+        {
+            return Err(missing());
+        }
+        if let Some(entry) = &lesson.timetable_entry_id {
+            sqlx::query(
+                "DELETE FROM timetable_entries WHERE id=?
+                 AND NOT EXISTS(SELECT 1 FROM lessons WHERE timetable_entry_id=?)",
+            )
+            .bind(entry)
+            .bind(entry)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(crate) async fn cancel_series(&self, entry: &str, teacher: &str, from: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let accessible: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM timetable_entries e

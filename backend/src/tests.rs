@@ -30,6 +30,7 @@ mod accounts;
 mod conferences;
 mod homework;
 mod layers;
+mod lifecycle;
 mod notes;
 mod parent_conferences;
 mod teaching;

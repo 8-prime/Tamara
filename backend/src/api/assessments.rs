@@ -62,3 +62,14 @@ pub(super) async fn assess(
 pub(super) async fn criteria(_teacher: Authenticated) -> Json<&'static pdf::Catalog> {
     Json(pdf::catalog())
 }
+
+pub(super) async fn delete_period(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path((class, period)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    s.auth.member(&s.db, &class, &t.id).await?;
+    s.db.delete_period(&class, &period).await?;
+    tracing::info!(target: "tamara::security", event="period_deleted", actor_id=%t.id, classroom_id=%class, period_id=%period);
+    Ok(StatusCode::NO_CONTENT)
+}

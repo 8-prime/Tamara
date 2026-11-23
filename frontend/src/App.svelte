@@ -40,6 +40,8 @@
   import Teaching from "./Teaching.svelte";
   import Tasks from "./Tasks.svelte";
   import Usage from "./Usage.svelte";
+  import Retention from "./Retention.svelte";
+  import { retentionNotice } from "./retention.ts";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
   let feature = $state("dashboard");
   let accountOpen = $state(false), resetToken = $state("");
@@ -315,6 +317,38 @@
     error = "";
     notice = "";
     writeRoute();
+  }
+  async function classDeleted() {
+    classId = "";
+    workspace = null;
+    periodId = "";
+    studentId = "";
+    feature = "dashboard";
+    routePupil = "";
+    routeLesson = "";
+    routeDate = "";
+    await initialize(true);
+  }
+  async function deletePeriod() {
+    const period = currentPeriod;
+    if (!period || saving || busy || loading) return;
+    if (
+      !window.confirm(
+        `Den Beurteilungszeitraum „${period.name}“ mit allen Kompetenzbewertungen endgültig löschen? Kopien dieses Zeitraums bleiben erhalten. Das kann nicht rückgängig gemacht werden.`,
+      )
+    )
+      return;
+    busy = true;
+    error = "";
+    try {
+      await api(`/classrooms/${classId}/periods/${period.id}`, { method: "DELETE" });
+      periodId = "";
+      await loadWorkspace("");
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
   }
   async function refreshClasses() {
     classrooms = await api(ClassroomSchema.array(), "/classrooms");
@@ -988,6 +1022,15 @@
           onclick={(e) => navigate("usage", e)}
           ><Icon name="chart" /> Nutzungsstatistik</a
         >
+        <a
+          class="new-class admin-nav"
+          class:active={feature === "retention"}
+          href={workspaceUrl(classId, "retention")}
+          aria-current={feature === "retention" ? "page" : undefined}
+          aria-disabled={saving || loading || busy}
+          onclick={(e) => navigate("retention", e)}
+          ><Icon name="calendar" /> Aufbewahrung</a
+        >
       {/if}
       <div class="sidebar-footer">
         <Icon name="leaf" /><span>Mehr Zeit für deine Klasse.</span>
@@ -1035,7 +1078,7 @@
         {#if feature !== "dashboard"}<div class="workspace-breadcrumb">
             {feature === "calendar"
               ? "Mein Unterricht"
-              : ["accounts", "usage"].includes(feature)
+              : ["accounts", "usage", "retention"].includes(feature)
                 ? "Administration"
                 : currentClass?.name || "Dein Arbeitsplatz"}<span>›</span
             >{currentArea?.label}
@@ -1087,6 +1130,12 @@
               aria-label="Fehlermeldung schließen">×</button
             >
           </div>{/if}
+        {#if !currentArea?.global && currentClass?.deletion_warning && currentClass.deletion_on}<div
+            class="info-box retention-banner"
+            role="status"
+          >
+            {retentionNotice(currentClass.deletion_on, new Date().toISOString().slice(0, 10))}
+          </div>{/if}
         {#if ["dashboard", "calendar", "performances", "materials"].includes(feature)}
           <Teaching
             bind:this={teachingView}
@@ -1119,6 +1168,11 @@
           {:else}<div class="empty-panel">
               <h2>Kein Zugriff</h2>
               <p>Konten können nur von der Administration verwaltet werden.</p>
+            </div>{/if}
+        {:else if feature === "retention"}
+          {#if teacher.is_admin}<Retention onerror={fail} />{:else}<div class="empty-panel">
+              <h2>Kein Zugriff</h2>
+              <p>Die Aufbewahrungsübersicht ist nur für die Administration sichtbar.</p>
             </div>{/if}
         {:else if feature === "usage"}
           {#if teacher.is_admin}<Usage onerror={fail} />{:else}<div
@@ -1170,6 +1224,7 @@
               disabled={busy || !!modal}
               onerror={fail}
               onshare={() => openModal("share")}
+              ondeleted={classDeleted}
             />{/key}
         {:else if feature === "notes"}
           {#key classId}<Notes
@@ -1339,6 +1394,12 @@
                   title="Zeitraum anlegen oder kopieren"
                   aria-label="Zeitraum anlegen oder kopieren"
                   disabled={saving || loading}><Icon name="plus" /></button
+                ><button
+                  class="icon-button outlined danger-text"
+                  onclick={deletePeriod}
+                  title="Zeitraum löschen"
+                  aria-label="Ausgewählten Zeitraum löschen"
+                  disabled={saving || loading || busy || !currentPeriod}>×</button
                 >
               </div>
             </div>

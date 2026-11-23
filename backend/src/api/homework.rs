@@ -225,3 +225,14 @@ pub(super) async fn remove_worksheet(
     s.db.remove_worksheet(&class, &homework).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+pub(super) async fn remove(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path((class, homework)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    s.auth.member(&s.db, &class, &t.id).await?;
+    s.db.delete_homework(&class, &homework).await?;
+    tracing::info!(target: "tamara::security", event="homework_deleted", actor_id=%t.id, classroom_id=%class, homework_id=%homework);
+    Ok(StatusCode::NO_CONTENT)
+}
