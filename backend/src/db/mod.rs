@@ -5,6 +5,7 @@ mod attendance;
 pub(crate) mod backup;
 mod classrooms;
 mod conferences;
+pub(crate) mod data_exports;
 pub(crate) mod exports;
 mod homework;
 pub(crate) mod lifecycle;

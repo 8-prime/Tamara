@@ -684,32 +684,9 @@ async fn account_migration_preserves_existing_data_and_foreign_keys() {
     );
 }
 
-#[derive(Clone)]
-struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
-impl std::io::Write for LogBuffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
-    type Writer = Self;
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
 #[tokio::test]
 async fn security_events_exclude_passwords_tokens_emails_and_note_contents() {
-    let buffer = LogBuffer(Arc::new(std::sync::Mutex::new(Vec::new())));
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(buffer.clone())
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).unwrap();
+    let buffer = security_logs();
     let (reset_token, join_code) = async {
         let (mut admin, mut user, _, _, uid) = users().await;
         let join = admin.call("/admin/invitations","POST",json!({"label":"Team","kind":"reusable"}),200).await;

@@ -6,6 +6,7 @@
   import { initials } from "./accounts.ts";
   import AccountDeletionForm from "./AccountDeletionForm.svelte";
   import TwoFactorSettings from "./TwoFactorSettings.svelte";
+  import { accountExportPath, downloadExport } from "./exports.ts";
   interface Props {
     teacher: Teacher;
     onchange: (teacher: Teacher) => void;
@@ -70,6 +71,19 @@
       editing = "";
       currentPassword = newPassword = repeatPassword = "";
       notice = "Dein Passwort wurde geändert. Auf anderen Geräten musst du dich neu anmelden.";
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function exportData() {
+    busy = true;
+    error = "";
+    notice = "";
+    try {
+      const name = await downloadExport(accountExportPath, "Tamara-Meine-Daten.json");
+      notice = `Deine Kontodaten wurden als ${name} heruntergeladen.`;
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -217,6 +231,18 @@
       <section class="setting" aria-labelledby="two-factor-setting">
         <strong id="two-factor-setting" class="setting-title">Zwei-Faktor-Anmeldung</strong>
         <TwoFactorSettings email={teacher.email} bind:busy />
+      </section>
+
+      <section class="setting" aria-labelledby="export-setting">
+        <div class="setting-summary">
+          <div>
+            <strong id="export-setting">Meine Daten</strong>
+            <small class="muted"
+              >Name, E-Mail, Rollen, Klassen, Stundenplan und erstellte Einladungen als JSON-Datei.</small
+            >
+          </div>
+          <button class="secondary" disabled={busy} onclick={exportData}>Meine Daten exportieren</button>
+        </div>
       </section>
 
       <section class="setting danger-zone" aria-labelledby="delete-setting">

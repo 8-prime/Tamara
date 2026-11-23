@@ -360,7 +360,7 @@ fn encrypt(source: &Path, destination: &Path, recipients: &[x25519::Recipient]) 
     Ok(())
 }
 
-fn private_directory(path: &Path) -> io::Result<()> {
+pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     {

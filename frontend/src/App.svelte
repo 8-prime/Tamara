@@ -51,6 +51,7 @@
   import { retentionNotice } from "./retention.ts";
   import JoinCodes from "./JoinCodes.svelte";
   import { codeFromFragment, codeRequest, newDraft, type CodeDraft } from "./join-codes.ts";
+  import SchoolExport from "./SchoolExport.svelte";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
   import { legalPageFor, legalPages } from "./privacy.ts";
   import LegalPage from "./LegalPage.svelte";
@@ -102,6 +103,7 @@
     codeDraft = $state<CodeDraft>(newDraft(Math.floor(Date.now() / 1000)));
   let backupCreated = $state(false),
     backupStatus = $state<BackupStatus | null>(null);
+  let schoolExportOpen = $state(false);
   let email = $state(""),
     password = $state(""),
     accountName = $state("");
@@ -1180,6 +1182,12 @@
           onclick={() => openModal("backup")}
           disabled={saving || loading || busy}
           ><Icon name="backup" /> Datenbank sichern</button
+        >
+        <button
+          class="new-class admin-nav"
+          onclick={() => (schoolExportOpen = true)}
+          disabled={saving || loading || busy}
+          ><Icon name="folder" /> Gesamtexport</button
         >
         <a
           class="new-class admin-nav"
@@ -2319,6 +2327,11 @@
     </form>
   </dialog>
 {/if}
+
+{#if teacher?.is_admin && schoolExportOpen}<SchoolExport
+    email={teacher.email}
+    onclose={() => (schoolExportOpen = false)}
+  />{/if}
 
 {#if teacher && accountOpen}<MyAccount
     {teacher}
