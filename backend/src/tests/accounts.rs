@@ -710,8 +710,13 @@ async fn security_events_exclude_passwords_tokens_emails_and_note_contents() {
         .with_writer(buffer.clone())
         .finish();
     tracing::subscriber::set_global_default(subscriber).unwrap();
-    let reset_token = async {
+    let (reset_token, join_code) = async {
         let (mut admin, mut user, _, _, uid) = users().await;
+        let join = admin.call("/admin/invitations","POST",json!({"label":"Team","kind":"reusable"}),200).await;
+        let join_code = join["token"].as_str().unwrap().to_owned();
+        let mut joiner = Client::new(admin.app.clone());
+        joiner.call("/auth/register","POST",registration("joiner@example.test",&join_code),200).await;
+        joiner.call("/auth/register","POST",registration("rejected@example.test","SECRET-UNKNOWN-CODE"),400).await;
         let reset = admin.call(&format!("/admin/accounts/{uid}/password-reset"),"POST",Value::Null,200).await;
         user.call("/conferences/private","PUT",json!({"date":"2026-11-03","content":"SECRET_NOTE_CONTENT","title":null,"classroom_id":null}),200).await;
         user.call("/auth/login","POST",json!({"email":"user@example.test","password":"SECRET_WRONG_PASSWORD"}),401).await;
@@ -719,7 +724,7 @@ async fn security_events_exclude_passwords_tokens_emails_and_note_contents() {
         user.call("/auth/me/password","PUT",json!({"current_password":"long-test-password-123","new_password":"SECRET_NEW_PASSWORD"}),204).await;
         user.call("/auth/me/email","PUT",json!({"email":"changed@example.test","password":"SECRET_NEW_PASSWORD"}),200).await;
         user.call("/auth/logout","POST",Value::Null,204).await;
-        reset["token"].as_str().unwrap().to_owned()
+        (reset["token"].as_str().unwrap().to_owned(), join_code)
     }.await;
     let logs = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
     for event in [
@@ -731,11 +736,18 @@ async fn security_events_exclude_passwords_tokens_emails_and_note_contents() {
         "password_changed",
         "email_changed",
         "logout",
+        "invitation_created",
+        "kind=\"reusable\"",
+        "invitation_redeemed",
+        "registration_rejected",
     ] {
         assert!(logs.contains(event), "Missing {event}: {logs}");
     }
     for secret in [
         reset_token.as_str(),
+        join_code.as_str(),
+        &crate::auth::canonical_code(&join_code),
+        "SECRET-UNKNOWN-CODE",
         "SECRET_NOTE_CONTENT",
         "SECRET_WRONG_PASSWORD",
         "long-test-password-123",

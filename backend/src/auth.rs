@@ -2,7 +2,7 @@
 use crate::{
     db::Database,
     error::{Error, ErrorKind, Result, bad, internal},
-    models::Teacher,
+    models::{Registration, Teacher},
     totp::{self, SecretKey},
     util::now,
     validation::{email, text},
@@ -165,6 +165,11 @@ impl Auth {
     }
 
     fn throttle(&self, key: &str) -> Result<()> {
+        self.throttle_limit(key, 10)
+    }
+
+    /// Counts an attempt for `key`, allowing `limit` attempts per ten minutes.
+    fn throttle_limit(&self, key: &str, limit: u32) -> Result<()> {
         let mut a = self.attempts.lock().map_err(internal)?;
         a.retain(|_, (_, t)| now().saturating_sub(*t) < 600);
         if a.len() > 10000 {
@@ -174,7 +179,7 @@ impl Auth {
             ));
         }
         let entry = a.entry(key.into()).or_insert((0, now()));
-        if entry.0 >= 10 {
+        if entry.0 >= limit {
             return Err(Error(
                 ErrorKind::TooManyRequests,
                 "Zu viele Versuche. Bitte in zehn Minuten erneut versuchen.".into(),
@@ -184,19 +189,84 @@ impl Auth {
         Ok(())
     }
 
-    pub(crate) async fn register(&self, db: &Database, c: Credentials) -> Result<Session> {
+    /// Gives back one counted attempt, e.g. after a successful registration.
+    fn release(&self, key: &str) -> Result<()> {
+        let mut a = self.attempts.lock().map_err(internal)?;
+        if let Some(entry) = a.get_mut(key) {
+            entry.0 = entry.0.saturating_sub(1);
+        }
+        Ok(())
+    }
+
+    /// Registers an account. `client` identifies the requesting network
+    /// address (see the API's client IP extraction); it is only used as a
+    /// throttling key and never stored.
+    pub(crate) async fn register(
+        &self,
+        db: &Database,
+        c: Credentials,
+        client: &str,
+    ) -> Result<Session> {
         let e = email(&c.email)?;
         let n = text(c.name.as_deref().unwrap_or(""), "Name", 120)?;
-        self.throttle(&format!("register:{e}"))?;
-        let ph = Self::password_hash(c.password).await?;
+        Self::password_policy(&c.password)?;
         let token = c.registration_token.as_deref().unwrap_or("").trim();
         if token.is_empty() || token.len() > 256 {
             return Err(bad("Bitte einen gültigen Registrierungscode eingeben."));
         }
-        let teacher = db
-            .register_teacher(n, e, ph.clone(), &hash(token), self.setup_hash.as_deref())
-            .await?;
-        self.session(db, teacher, &ph).await
+        let code_hash = invitation_hash(token);
+        let client_key = format!("register-ip:{client}");
+        let throttled = self
+            .throttle_limit(&client_key, REGISTRATIONS_PER_CLIENT)
+            .and_then(|()| {
+                self.throttle_limit(
+                    &format!("register-code:{code_hash}"),
+                    REGISTRATIONS_PER_CODE,
+                )
+            })
+            .and_then(|()| self.throttle(&format!("register:{e}")));
+        if let Err(error) = throttled {
+            tracing::warn!(target: "tamara::security", event="registration_rejected", reason="throttled");
+            return Err(error);
+        }
+        // Fail fast without hashing the password; the transaction re-checks.
+        if db.teacher_count().await? != 0 {
+            match db.invitation_state(&code_hash).await? {
+                Some((_, status)) if status == "active" => {}
+                state => {
+                    let invitation = state.map(|(id, _)| id);
+                    tracing::warn!(target: "tamara::security", event="registration_rejected", reason="invalid_code", invitation_id=invitation.as_deref());
+                    return Err(invalid_code());
+                }
+            }
+        }
+        let ph = Self::password_hash(c.password).await?;
+        match db
+            .register_teacher(
+                n,
+                e,
+                ph.clone(),
+                &hash(token),
+                &code_hash,
+                self.setup_hash.as_deref(),
+            )
+            .await?
+        {
+            Registration::Registered {
+                teacher,
+                invitation,
+            } => {
+                self.release(&client_key)?;
+                if let Some(invitation) = invitation {
+                    tracing::info!(target: "tamara::security", event="invitation_redeemed", invitation_id=%invitation, account_id=%teacher.id);
+                }
+                self.session(db, teacher, &ph).await
+            }
+            Registration::Rejected { invitation, reason } => {
+                tracing::warn!(target: "tamara::security", event="registration_rejected", reason, invitation_id=invitation.as_deref());
+                Err(invalid_code())
+            }
+        }
     }
 
     pub(crate) async fn login(&self, db: &Database, c: Credentials) -> Result<Login> {
@@ -647,6 +717,61 @@ pub(crate) fn hash(s: &str) -> String {
 
 pub(crate) fn token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// Registration attempts per client address in ten minutes. Successful
+/// registrations are given back, so a school behind one address can onboard
+/// many teachers while failed guesses stay limited.
+pub(crate) const REGISTRATIONS_PER_CLIENT: u32 = 20;
+/// Registration attempts per code (valid or not) in ten minutes, across all clients.
+pub(crate) const REGISTRATIONS_PER_CODE: u32 = 60;
+
+/// The single, generic rejection for codes that are unknown, not yet valid,
+/// expired, revoked or used up, so callers cannot tell these apart.
+fn invalid_code() -> Error {
+    bad("Der Registrierungscode ist ungültig, abgelaufen oder bereits verwendet.")
+}
+
+/// Crockford base32: no I, L, O or U, so codes read aloud or typed are unambiguous.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const CODE_LENGTH: usize = 28;
+
+/// A reusable join code: 28 base32 characters (140 bits from the system
+/// random generator) in groups of four, e.g. `7KQ3-…`. Reusable codes live up
+/// to 90 days, so they carry far more entropy than online guessing could test.
+pub(crate) fn join_code() -> String {
+    // Two v4 UUIDs supply 244 random bits; SHA-256 spreads them over 256 bits.
+    let bytes = Sha256::digest(token().as_bytes());
+    let mut code = String::with_capacity(CODE_LENGTH + CODE_LENGTH / 4);
+    for i in 0..CODE_LENGTH {
+        let bit = i * 5;
+        let pair = u16::from(bytes[bit / 8]) << 8 | u16::from(bytes[bit / 8 + 1]);
+        let value = (pair >> (11 - bit % 8)) & 0x1f;
+        if i > 0 && i % 4 == 0 {
+            code.push('-');
+        }
+        code.push(CODE_ALPHABET[usize::from(value)] as char);
+    }
+    code
+}
+
+/// Codes are compared case-insensitively, without spaces or dashes, and with
+/// the Crockford look-alikes O→0 and I/L→1. Hexadecimal single-use tokens
+/// are unchanged by this, so their stored hashes keep matching.
+pub(crate) fn canonical_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| match c.to_ascii_lowercase() {
+            'o' => '0',
+            'i' | 'l' => '1',
+            c => c,
+        })
+        .collect()
+}
+
+/// The stored hash of a registration code.
+pub(crate) fn invitation_hash(code: &str) -> String {
+    hash(&canonical_code(code))
 }
 
 pub(crate) async fn setup_hash(

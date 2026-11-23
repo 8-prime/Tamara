@@ -8,12 +8,13 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{FromRequestParts, State},
+    extract::{ConnectInfo, FromRequestParts, State},
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::{IpAddr, SocketAddr};
 
 pub(super) struct Authenticated(pub(super) Teacher);
 pub(super) struct Administrator(pub(super) Teacher);
@@ -74,11 +75,68 @@ fn session_response(session: Session) -> Result<Response> {
     Ok(response)
 }
 
+/// The requesting client's address, used only as a throttling key. Without
+/// `TAMARA_CLIENT_IP_HEADER` this is the TCP peer. Behind a reverse proxy, set
+/// it to the header the proxy writes (e.g. `X-Forwarded-For` or `X-Real-IP`);
+/// the last address in that header, the one the proxy added, is used. IPv6
+/// clients are grouped by their /64 network.
+pub(super) struct ClientIp(pub(super) String);
+
+fn client_ip_header() -> Option<&'static header::HeaderName> {
+    static HEADER: std::sync::OnceLock<Option<header::HeaderName>> = std::sync::OnceLock::new();
+    HEADER
+        .get_or_init(|| {
+            std::env::var("TAMARA_CLIENT_IP_HEADER")
+                .ok()
+                .filter(|name| !name.trim().is_empty())
+                .and_then(|name| header::HeaderName::try_from(name.trim()).ok())
+        })
+        .as_ref()
+}
+
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    configured: Option<&header::HeaderName>,
+    peer: Option<SocketAddr>,
+) -> String {
+    let forwarded = configured
+        .and_then(|name| headers.get(name))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|value| value.trim().parse::<IpAddr>().ok());
+    match forwarded.or(peer.map(|peer| peer.ip())) {
+        Some(IpAddr::V4(ip)) => ip.to_string(),
+        Some(IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(ip) => ip.to_string(),
+            None => {
+                let s = ip.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+        None => "unknown".into(),
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0);
+        Ok(Self(client_ip(&parts.headers, client_ip_header(), peer)))
+    }
+}
+
 pub(super) async fn register(
     State(s): State<AppState>,
+    ClientIp(client): ClientIp,
     Json(c): Json<Credentials>,
 ) -> Result<Response> {
-    let session = s.auth.register(&s.db, c).await?;
+    let session = s.auth.register(&s.db, c, &client).await?;
     tracing::info!(target: "tamara::security", event="account_registered", actor_id=%session.teacher.id);
     session_response(session)
 }

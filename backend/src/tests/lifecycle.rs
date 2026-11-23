@@ -617,11 +617,11 @@ async fn lifecycle_removes_expired_credentials_but_keeps_used_invitations() {
     sqlx::raw_sql(&format!(
         "INSERT INTO sessions VALUES('expired','{owner}',{past}),('current','{owner}',{future});
          INSERT INTO password_resets(token_hash,teacher_id,expires_at) VALUES('old-reset','{owner}',{past});
-         INSERT INTO registration_tokens(id,label,token_hash,created_by,expires_at,revoked)
-         VALUES('lapsed','Alt','h1','{owner}',{long_ago},0),
-               ('revoked','Widerrufen','h2','{owner}',{long_ago},1),
-               ('recent','Kürzlich','h3','{owner}',{past},0),
-               ('valid','Gültig','h4','{owner}',{future},0);",
+         INSERT INTO registration_tokens(id,label,token_hash,created_by,expires_at,revoked,revoked_at)
+         VALUES('lapsed','Alt','h1','{owner}',{long_ago},0,NULL),
+               ('revoked','Widerrufen','h2','{owner}',{future},1,{long_ago}),
+               ('recent','Kürzlich','h3','{owner}',{past},0,NULL),
+               ('valid','Gültig','h4','{owner}',{future},0,NULL);",
         owner = u.owner_id,
         past = now - 10,
         future = now + 3_600,
@@ -632,13 +632,13 @@ async fn lifecycle_removes_expired_credentials_but_keeps_used_invitations() {
     .unwrap();
     let used_before = rows(
         &u.db,
-        "SELECT COUNT(*) FROM registration_tokens WHERE used_at IS NOT NULL AND ?='x'",
+        "SELECT COUNT(*) FROM registration_tokens WHERE id IN (SELECT token_id FROM registration_redemptions) AND ?='x'",
         "x",
     )
     .await;
     assert_eq!(used_before, 2);
     // Used invitations are old as well, but stay for attribution.
-    sqlx::query("UPDATE registration_tokens SET expires_at=? WHERE used_at IS NOT NULL")
+    sqlx::query("UPDATE registration_tokens SET expires_at=? WHERE id IN (SELECT token_id FROM registration_redemptions)")
         .bind(now - 365 * DAY)
         .execute(&u.db)
         .await
@@ -648,7 +648,7 @@ async fn lifecycle_removes_expired_credentials_but_keeps_used_invitations() {
     assert_eq!(report.password_resets, 1);
     assert_eq!(report.invitations, 2);
     let mut remaining: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM registration_tokens WHERE used_at IS NULL ORDER BY id")
+        sqlx::query_scalar("SELECT id FROM registration_tokens WHERE id NOT IN (SELECT token_id FROM registration_redemptions) ORDER BY id")
             .fetch_all(&u.db)
             .await
             .unwrap();
@@ -657,7 +657,7 @@ async fn lifecycle_removes_expired_credentials_but_keeps_used_invitations() {
     assert_eq!(
         rows(
             &u.db,
-            "SELECT COUNT(*) FROM registration_tokens WHERE used_at IS NOT NULL AND ?='x'",
+            "SELECT COUNT(*) FROM registration_tokens WHERE id IN (SELECT token_id FROM registration_redemptions) AND ?='x'",
             "x"
         )
         .await,

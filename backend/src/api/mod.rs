@@ -14,6 +14,9 @@ mod pupil_history;
 mod teaching;
 mod two_factor;
 
+#[cfg(test)]
+pub(crate) use auth::client_ip;
+
 use crate::{
     error::{Error, ErrorKind},
     state::AppState,

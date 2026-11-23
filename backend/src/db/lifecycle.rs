@@ -90,8 +90,11 @@ impl Database {
                 .await?
                 .rows_affected(),
             invitations: sqlx::query(
+                // Codes with redemptions stay: they record who joined with which code.
                 "DELETE FROM registration_tokens
-                 WHERE used_at IS NULL AND used_by IS NULL AND expires_at<=?",
+                 WHERE NOT EXISTS (SELECT 1 FROM registration_redemptions r
+                                   WHERE r.token_id=registration_tokens.id)
+                   AND (expires_at<=?1 OR (revoked_at IS NOT NULL AND revoked_at<=?1))",
             )
             .bind(now - INVITATION_GRACE)
             .execute(&self.pool)

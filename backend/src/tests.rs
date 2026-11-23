@@ -29,6 +29,7 @@ use tower::ServiceExt;
 mod accounts;
 mod conferences;
 mod homework;
+mod join_codes;
 mod layers;
 mod lifecycle;
 mod notes;
