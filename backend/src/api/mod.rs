@@ -10,6 +10,7 @@ mod exports;
 mod homework;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod pupil_history;
 mod teaching;
 mod two_factor;
@@ -144,6 +145,11 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
             axum::routing::put(auth::change_password),
         )
         .route("/auth/reset-password", post(auth::reset_password))
+        .route("/auth/me/notices", get(privacy::notices))
+        .route("/auth/me/notices/{id}", delete(privacy::dismiss))
+        .route("/auth/me/privacy", axum::routing::put(privacy::acknowledge))
+        .route("/legal/privacy", get(privacy::privacy_notice))
+        .route("/legal/imprint", get(privacy::imprint))
         .route("/admin/accounts", get(admin::accounts))
         .route(
             "/admin/accounts/{id}",

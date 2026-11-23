@@ -19,6 +19,7 @@ async fn accounts(auth: Auth) -> (Client, Client, SqlitePool, String, String) {
         db: Database::new(db.clone()),
         backups: None,
         auth,
+        privacy: Default::default(),
     });
     let mut admin = Client::new(app.clone());
     let a = admin
@@ -556,6 +557,7 @@ async fn environment_override_requires_two_factor() {
         db: Database::new(db),
         backups: None,
         auth,
+        privacy: Default::default(),
     }));
     admin
         .call(

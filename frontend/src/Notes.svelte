@@ -5,6 +5,7 @@
   import { api, errorMessage, errorStatus } from "./api.ts";
   import Icon from "./Icon.svelte";
   import { initials } from "./teaching.ts";
+  import { freeTextHint } from "./privacy.ts";
 
   interface Props {
     classId: string;
@@ -473,13 +474,14 @@
           rows="7"
           maxlength="10000"
           placeholder="Was möchtest du festhalten?"
-          aria-describedby="note-write-help"
+          aria-describedby="note-write-help note-privacy-hint"
           disabled={saving || deleting}
         ></textarea>
         <p id="note-write-help" class="note-help">
           <kbd>Enter</kbd> speichern & schließen · <kbd>Shift</kbd> +
           <kbd>Enter</kbd> neue Zeile
         </p>
+        <small id="note-privacy-hint" class="free-text-hint">{freeTextHint}</small>
         {#if deleting}
           <div class="info-box">
             <p>Diese Notiz löschen?</p>

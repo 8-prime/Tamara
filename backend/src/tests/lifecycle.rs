@@ -592,6 +592,7 @@ async fn disabled_retention_never_deletes_classes() {
         db: disabled.clone(),
         backups: None,
         auth: Auth::new(Some(hash(SETUP_TOKEN))),
+        privacy: Default::default(),
     });
     let mut u = users_with(app, pool.clone()).await;
     let c = class(&mut u, "Alt", "2000/01").await;

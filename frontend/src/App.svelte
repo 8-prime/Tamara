@@ -50,6 +50,12 @@
   import JoinCodes from "./JoinCodes.svelte";
   import { codeFromFragment, codeRequest, newDraft, type CodeDraft } from "./join-codes.ts";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
+  import { legalPageFor, legalPages } from "./privacy.ts";
+  import LegalPage from "./LegalPage.svelte";
+  import LegalLinks from "./LegalLinks.svelte";
+  import PrivacyNotices from "./PrivacyNotices.svelte";
+  // Legal pages are public and rendered without the sign-in flow.
+  const legalPage = legalPageFor(window.location.pathname);
   let feature = $state("dashboard");
   let accountOpen = $state(false), resetToken = $state("");
   function clearAccount() {
@@ -87,7 +93,8 @@
     booting = $state(true),
     authMode = $state("login"),
     setupRequired = $state(false),
-    registrationToken = $state("");
+    registrationToken = $state(""),
+    privacyAccepted = $state(false);
   let invitations = $state<Invitation[]>([]),
     createdCode = $state<InvitationResult | null>(null),
     codeDraft = $state<CodeDraft>(newDraft(Math.floor(Date.now() / 1000)));
@@ -242,6 +249,10 @@
     selected = new Set();
   }
   onMount(async () => {
+    if (legalPage) {
+      booting = false;
+      return;
+    }
     try {
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       resetToken = fragment.get("reset-password") || "";
@@ -497,11 +508,13 @@
             password,
             name: accountName,
             registration_token: registrationToken,
+            ...(authMode === "register" ? { privacy_accepted: privacyAccepted } : {}),
           }),
         },
       );
       password = "";
       registrationToken = "";
+      privacyAccepted = false;
       setupRequired = false;
       if ("challenge" in result) {
         // Correct password; no session until the second factor is confirmed.
@@ -860,6 +873,9 @@
   const profileItems = $derived([
     { label: "Mein Konto", onselect: () => (accountOpen = true) },
     ...(teacher?.is_admin ? [{ label: "Konten verwalten", onselect: () => navigate("accounts") }] : []),
+    // New tab: leaving the app would discard unsaved in-memory drafts.
+    { label: legalPages.privacy.title, onselect: () => window.open(legalPages.privacy.path, "_blank", "noopener"), separated: true },
+    { label: legalPages.imprint.title, onselect: () => window.open(legalPages.imprint.path, "_blank", "noopener") },
     { label: "Abmelden", onselect: signout, separated: true },
   ]);
   const searchResults = $derived(
@@ -904,7 +920,9 @@
 
 <svelte:window onkeydown={quickNote} />
 
-{#if booting}
+{#if legalPage}
+  <LegalPage page={legalPage} />
+{:else if booting}
   <div class="boot">
     <div class="brand-mark">t<span>✳</span></div>
     <p>Tamara wird geladen …</p>
@@ -1020,7 +1038,13 @@
               ? "Mindestens 12 Zeichen"
               : "Dein Passwort"}
           /></label
-        ><button class="primary auth-submit" disabled={busy}
+        >{#if authMode === "register"}<label class="privacy-consent"
+            ><input type="checkbox" bind:checked={privacyAccepted} required /><span
+              >Ich habe die <a href={legalPages.privacy.path} target="_blank" rel="noopener"
+                >Datenschutzhinweise und Nutzungsbedingungen</a
+              > gelesen.</span
+            ></label
+          >{/if}<button class="primary auth-submit" disabled={busy}
           >{busy
             ? "Einen Moment …"
             : authMode === "login"
@@ -1038,6 +1062,7 @@
             }}>{authMode === "login" ? "Konto erstellen" : "Anmelden"}</button
           >
         </p>
+        <div class="auth-legal"><LegalLinks /></div>
       </form>
       {/if}
     </section>
@@ -1166,6 +1191,7 @@
       <div class="sidebar-footer">
         <Icon name="leaf" /><span>Mehr Zeit für deine Klasse.</span>
       </div>
+      <div class="sidebar-legal"><LegalLinks /></div>
     </aside>
     <main class="main-area">
       <header class="topbar">
@@ -1206,6 +1232,7 @@
         </div>
       </header>
       <div class="page-content">
+        <PrivacyNotices />
         {#if feature !== "dashboard"}<div class="workspace-breadcrumb">
             {feature === "calendar"
               ? "Mein Unterricht"

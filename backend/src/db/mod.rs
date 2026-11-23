@@ -10,6 +10,7 @@ mod homework;
 pub(crate) mod lifecycle;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod pupil_history;
 mod teaching;
 pub(crate) mod totp;

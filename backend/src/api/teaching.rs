@@ -7,7 +7,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::StatusCode,
 };
 use serde::Deserialize;
@@ -152,10 +152,13 @@ pub(super) async fn cancel_series(
 pub(super) async fn performances(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Performance>>> {
-    s.db.lesson(&id, &t.id).await?;
-    Ok(Json(s.db.performances(&id).await?))
+    let lesson = s.db.lesson(&id, &t.id).await?;
+    let performances = s.db.performances(&id).await?;
+    super::privacy::log_read(&s, &t.id, Some(&lesson.classroom_id), &route);
+    Ok(Json(performances))
 }
 pub(super) async fn save_performance(
     State(s): State<AppState>,

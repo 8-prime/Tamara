@@ -131,13 +131,39 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
+/// Registration credentials plus the privacy-notice acknowledgement.
+#[derive(Deserialize)]
+pub(super) struct RegistrationRequest {
+    #[serde(flatten)]
+    credentials: Credentials,
+    #[serde(default)]
+    privacy_accepted: bool,
+    /// The notice version the form displayed; omitted means the current one.
+    privacy_version: Option<String>,
+}
+
 pub(super) async fn register(
     State(s): State<AppState>,
     ClientIp(client): ClientIp,
-    Json(c): Json<Credentials>,
+    Json(r): Json<RegistrationRequest>,
 ) -> Result<Response> {
-    let session = s.auth.register(&s.db, c, &client).await?;
+    if !r.privacy_accepted {
+        return Err(crate::error::bad(
+            "Bitte bestätige, dass du die Datenschutzhinweise und Nutzungsbedingungen gelesen hast.",
+        ));
+    }
+    super::privacy::require_current(&s, r.privacy_version.as_deref())?;
+    let session = s.auth.register(&s.db, r.credentials, &client).await?;
     tracing::info!(target: "tamara::security", event="account_registered", actor_id=%session.teacher.id);
+    // The account exists now; if this write fails the teacher is simply asked
+    // to acknowledge the notice again after signing in.
+    let version = &s.privacy.notice.version;
+    match s.db.acknowledge_privacy(&session.teacher.id, version).await {
+        Ok(()) => {
+            tracing::info!(target: "tamara::security", event="privacy_acknowledged", actor_id=%session.teacher.id, %version)
+        }
+        Err(error) => tracing::warn!(%error, "Could not record privacy acknowledgement"),
+    }
     session_response(session)
 }
 pub(super) async fn login(

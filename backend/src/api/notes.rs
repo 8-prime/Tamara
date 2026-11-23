@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{MatchedPath, Path, State},
     http::StatusCode,
 };
 use serde::Deserialize;
@@ -39,10 +39,12 @@ pub(crate) struct EditNote {
 pub(super) async fn list(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path(class): Path<String>,
 ) -> Result<Json<Vec<Note>>> {
     s.auth.member(&s.db, &class, &t.id).await?;
     let notes = s.db.notes(&class).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
     Ok(Json(notes))
 }
 

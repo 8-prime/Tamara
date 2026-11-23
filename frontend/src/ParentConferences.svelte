@@ -4,6 +4,7 @@
   import { ParentConferenceSchema, ParentPupilSchema, ConferenceDocumentSchema, WorkspaceSchema } from './models.ts';
   import type { ParentConference, ParentPupil, ConferenceDocument, Period, ErrorHandler } from './models.ts';
   import { groupConferences, attendeeNames } from './parent-conferences.ts';
+  import { freeTextHint } from './privacy.ts';
   import { snapshots, parentDraft, writeParentDraft, memoryGeneration } from './conference-store.ts';
   import type { Snapshot } from './conference-store.ts';
   let { accountId, onerror }: { accountId: string; onerror: ErrorHandler } = $props();
@@ -149,11 +150,12 @@
       <fieldset disabled={busy}>
         <label>Datum<input type="date" bind:value={date} oninput={() => queueMicrotask(changed)} required /></label>
         <label>Anwesende Eltern / Erziehungsberechtigte<textarea rows="3" maxlength="4020" bind:value={attendees} oninput={() => queueMicrotask(changed)} placeholder="Ein Name pro Zeile. Nur tatsächlich anwesende Personen eintragen."></textarea></label>
-        <label>Notiz<textarea class="notepad" maxlength="100000" bind:value={content} oninput={() => queueMicrotask(changed)} placeholder="Gespräch, Vereinbarungen und nächste Schritte …"></textarea></label>
+        <label>Notiz<textarea class="notepad" maxlength="100000" bind:value={content} oninput={() => queueMicrotask(changed)} placeholder="Gespräch, Vereinbarungen und nächste Schritte …" aria-describedby="parent-note-privacy-hint"></textarea></label>
+        <small id="parent-note-privacy-hint" class="free-text-hint">{freeTextHint}</small>
       </fieldset>
       <div class="actions"><small role="status">{status}</small><button class="secondary" disabled={busy || !dirty} onclick={() => { void save(); }}>Speichern</button><button class="text-button" onclick={() => historyOpen = !historyOpen}>Notizverlauf</button><button class="text-button danger-text" disabled={busy} onclick={remove}>Löschen</button></div>
       {#if historyOpen}<div><p>Nur während dieser Sitzung · bis zu 20 Stände · 7 Tage</p>{#each [...(histories[selected.id] ?? [])].reverse() as snapshot}<details><summary>{new Date(snapshot.at).toLocaleString('de-DE')}</summary><pre>{snapshot.note.content || '(Leere Notiz)'}</pre><button class="secondary" disabled={busy} onclick={() => { content = snapshot.note.content; changed(); }}>Notiz wiederherstellen</button></details>{/each}</div>{/if}
-      <section class="attachments"><h3>Dokumente</h3><label>Dokumente hochladen (je höchstens 10 MB)<input type="file" multiple disabled={busy} onchange={upload} /></label>
+      <section class="attachments"><h3>Dokumente</h3><label>Dokumente hochladen (je höchstens 10 MB)<input type="file" multiple disabled={busy} onchange={upload} aria-describedby="parent-document-privacy-hint" /></label><small id="parent-document-privacy-hint" class="free-text-hint">Nur Unterlagen hochladen, die für das Gespräch nötig sind – zum Beispiel keine ärztlichen Atteste, wenn sie nicht unbedingt erforderlich sind.</small>
         {#each documents as doc (doc.id)}<div class="document"><a href={`/api/parent-conferences/${selected.id}/documents/${doc.id}`}>{doc.name}</a><small>{Math.ceil(doc.size/1024)} KB</small><button class="text-button danger-text" disabled={busy} onclick={() => { const id = selected?.id; if (id && confirm('Dieses Dokument löschen?')) void action(async () => { await api(`/parent-conferences/${id}/documents/${doc.id}`, { method: 'DELETE' }); documents = documents.filter(d => d.id !== doc.id); }); }}>Entfernen</button></div>{:else}<p>Noch keine Dokumente.</p>{/each}
       </section>
       <section class="review"><h3>Leistungsstand als Momentaufnahme</h3>

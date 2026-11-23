@@ -319,3 +319,28 @@ export const UsageSchema = z.object({
   series: z.array(z.object({ start: z.string(), days: z.number(), counts: UsageCountsSchema })),
 });
 export type Usage = z.infer<typeof UsageSchema>;
+// backend/src/api/privacy.rs
+export const LegalDocumentSchema = z.object({
+  version: z.string(),
+  html: z.string(),
+  is_default: z.boolean(),
+});
+export type LegalDocument = z.infer<typeof LegalDocumentSchema>;
+export const AdminNoticeKindSchema = z.enum([
+  "password_reset_issued",
+  "email_changed",
+  "admin_granted",
+  "admin_revoked",
+]);
+export type AdminNoticeKind = z.infer<typeof AdminNoticeKindSchema>;
+export const AccountNoticesSchema = z.object({
+  privacy: z.object({
+    version: z.string(),
+    acknowledged_at: z.number().nullable(),
+    previously_acknowledged: z.boolean(),
+  }),
+  admin_actions: z.array(
+    z.object({ id: z.string(), kind: AdminNoticeKindSchema, created_at: z.number() }),
+  ),
+});
+export type AccountNotices = z.infer<typeof AccountNoticesSchema>;

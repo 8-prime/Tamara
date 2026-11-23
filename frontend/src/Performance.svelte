@@ -5,6 +5,7 @@
   import { api, errorMessage, errorStatus } from "./api.ts";
   import Icon from "./Icon.svelte";
   import { initials, dateLabel } from "./teaching.ts";
+  import { freeTextHint } from "./privacy.ts";
   interface Props {
     lesson: Lesson;
     saving?: boolean;
@@ -189,9 +190,11 @@
           maxlength="500"
           bind:value={observation}
           placeholder="Kurze Beobachtung zur Leistung …"
+          aria-describedby="performance-privacy-hint"
           disabled={saving}
         ></textarea></label
       >
+      <small id="performance-privacy-hint" class="free-text-hint">{freeTextHint}</small>
       <p class="character-count">{observation.length} / 500</p>
       <div class="performance-footer">
         {#if !studentId}<button
