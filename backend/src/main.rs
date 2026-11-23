@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod archive;
 mod auth;
+mod data_export;
 mod db;
 mod error;
 mod models;

@@ -6,6 +6,7 @@
   import { api, errorMessage, errorStatus } from "./api.ts";
   import { dateLabel, initials } from "./teaching.ts";
   import { recentMissing, performancePoints } from "./pupil-history.ts";
+  import { downloadExport, pupilExportPath } from "./exports.ts";
   interface Props {
     classId: string;
     students: Student[];
@@ -32,6 +33,7 @@
   }: Props = $props();
   let data = $state<History>({ performances: [], homework: [] });
   let loading = $state(true),
+    exporting = $state(false),
     error = $state(""),
     subject = $state("");
   const today = new Date().toLocaleDateString("sv-SE");
@@ -92,6 +94,18 @@
     const id = pupilId;
     subject = "";
   });
+  // Art. 15/20 GDPR: everything stored about this child as one ZIP.
+  async function exportPupil() {
+    if (!pupil || exporting) return;
+    exporting = true;
+    try {
+      await downloadExport(pupilExportPath(classId, pupil.id), "Datenauskunft.zip");
+    } catch (e) {
+      onerror(e);
+    } finally {
+      exporting = false;
+    }
+  }
 </script>
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -105,7 +119,21 @@
       <div class="detail-heading">
         <span class="avatar small-avatar">{initials(pupil.name)}</span>
         <h2>{pupil.name}</h2>
+        <button
+          class="secondary export-button"
+          onclick={exportPupil}
+          disabled={disabled || exporting}
+          aria-describedby="pupil-export-hint"
+          >{exporting ? "Export wird erstellt …" : "Datenauskunft exportieren"}</button
+        >
       </div>
+      <p class="muted" id="pupil-export-hint">
+        Datenauskunft: ZIP mit Übersicht (HTML), allen Daten als JSON,
+        Lernentwicklungs-PDFs und Dokumenten.
+        {owner
+          ? "Enthält die Elterngespräche aller Lehrkräfte; der Export wird protokolliert."
+          : "Enthält nur deine eigenen Elterngespräche. Eine vollständige Auskunft erstellt die Klassenleitung."}
+      </p>
       {#if loading}<p role="status">Verlauf wird geladen …</p>
       {:else if !error}
         <label class="subject-filter"
@@ -264,6 +292,9 @@
     align-items: center;
     flex-wrap: wrap;
     margin: 20px 0;
+  }
+  .export-button {
+    margin-left: auto;
   }
   .subject-filter {
     display: block;

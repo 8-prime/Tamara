@@ -5,6 +5,7 @@ mod attendance;
 mod auth;
 mod classrooms;
 mod conferences;
+mod data_exports;
 mod error;
 mod exports;
 mod homework;
@@ -112,6 +113,7 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).delete(auth::delete_account))
         .route("/auth/me/deletion", get(auth::deletion_preview))
+        .route("/auth/me/export", get(data_exports::account))
         .route("/auth/me/email", axum::routing::put(auth::change_email))
         .route(
             "/auth/me/password",
@@ -141,6 +143,7 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route("/admin/invitations/{id}", delete(admin::revoke_invitation))
         .route("/admin/backups", post(admin::create_backup))
+        .route("/admin/export", post(data_exports::school))
         .route("/admin/usage", get(admin::usage))
         .route(
             "/classrooms",
@@ -226,6 +229,10 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route(
             "/classrooms/{class}/students/{student}",
             patch(classrooms::rename_student).delete(classrooms::remove_student),
+        )
+        .route(
+            "/classrooms/{class}/students/{student}/export",
+            get(data_exports::pupil),
         )
         .route(
             "/classrooms/{class}/periods",

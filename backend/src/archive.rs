@@ -8,6 +8,11 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 // Keep Unicode names, but never allow path separators, control characters,
 // Windows special characters or dot-only components inside the archive.
 fn filename_part(name: &str) -> String {
+    safe_filename(name, "Kind")
+}
+
+/// A single safe path component for archive entries and downloads.
+pub(crate) fn safe_filename(name: &str, fallback: &str) -> String {
     let mut cleaned = String::new();
     for c in name.chars() {
         let c = if c.is_control() || "/\\:*?\"<>|".contains(c) {
@@ -24,7 +29,7 @@ fn filename_part(name: &str) -> String {
     }
     let cleaned = cleaned.trim_matches([' ', '.']);
     if cleaned.is_empty() {
-        "Kind".into()
+        fallback.into()
     } else {
         cleaned.into()
     }

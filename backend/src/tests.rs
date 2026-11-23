@@ -28,6 +28,7 @@ use tower::ServiceExt;
 
 mod accounts;
 mod conferences;
+mod data_exports;
 mod homework;
 mod layers;
 mod notes;
@@ -123,6 +124,38 @@ async fn fixture_database(db: SqlitePool) -> (Router, SqlitePool) {
         auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
     };
     (routes(state), db)
+}
+#[derive(Clone)]
+struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+/// Process-wide log capture. A global subscriber is required: thread-scoped
+/// subscribers miss callsites that parallel tests registered first.
+fn security_logs() -> &'static LogBuffer {
+    static LOGS: std::sync::OnceLock<LogBuffer> = std::sync::OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buffer = LogBuffer(Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(buffer.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        buffer
+    })
 }
 fn registration(email: &str, token: &str) -> Value {
     json!({"name":"Lehrkraft Test","email":email,"password":"long-test-password-123","registration_token":token})

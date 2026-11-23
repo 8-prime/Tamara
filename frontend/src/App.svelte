@@ -40,6 +40,7 @@
   import Teaching from "./Teaching.svelte";
   import Tasks from "./Tasks.svelte";
   import Usage from "./Usage.svelte";
+  import SchoolExport from "./SchoolExport.svelte";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
   let feature = $state("dashboard");
   let accountOpen = $state(false), resetToken = $state("");
@@ -72,6 +73,7 @@
   let invitations = $state<Invitation[]>([]),
     invitationToken = $state("");
   let backupCreated = $state(false);
+  let schoolExportOpen = $state(false);
   let email = $state(""),
     password = $state(""),
     accountName = $state("");
@@ -978,6 +980,12 @@
           onclick={() => openModal("backup")}
           disabled={saving || loading || busy}
           ><Icon name="backup" /> Datenbank sichern</button
+        >
+        <button
+          class="new-class admin-nav"
+          onclick={() => (schoolExportOpen = true)}
+          disabled={saving || loading || busy}
+          ><Icon name="folder" /> Gesamtexport</button
         >
         <a
           class="new-class admin-nav"
@@ -2089,6 +2097,11 @@
     </form>
   </dialog>
 {/if}
+
+{#if teacher?.is_admin && schoolExportOpen}<SchoolExport
+    email={teacher.email}
+    onclose={() => (schoolExportOpen = false)}
+  />{/if}
 
 {#if teacher && accountOpen}<MyAccount
     {teacher}
