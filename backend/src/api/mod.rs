@@ -173,6 +173,7 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route("/admin/invitations/{id}", delete(admin::revoke_invitation))
         .route("/admin/backups", post(admin::create_backup))
+        .route("/admin/backups/status", get(admin::backup_status))
         .route("/admin/usage", get(admin::usage))
         .route("/admin/retention", get(admin::retention))
         .route(

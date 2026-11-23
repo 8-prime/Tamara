@@ -5,11 +5,13 @@ services:
       - "3000:3000"
     volumes:
       - tamara-data:/data
-      # Operator-provided legal texts (see "Privacy notices" in README.md):
-      # - ./legal:/legal:ro
-    # environment:
-    #   TAMARA_PRIVACY_FILE: /legal/datenschutz.md
-    #   TAMARA_IMPRINT_FILE: /legal/impressum.md
+    environment:
+      # age public key(s) for encrypted backups; without one, backups are disabled.
+      TAMARA_BACKUP_RECIPIENTS: ${TAMARA_BACKUP_RECIPIENTS:-}
+      # Operator-provided legal texts (see "Privacy notices" in README.md); also
+      # mount them, e.g. "- ./legal:/legal:ro" under volumes:
+      # TAMARA_PRIVACY_FILE: /legal/datenschutz.md
+      # TAMARA_IMPRINT_FILE: /legal/impressum.md
     restart: unless-stopped
     # Bounds the security log on disk. json-file rotates by size, not age:
     # size these limits for your traffic, or ship logs to a collector that
