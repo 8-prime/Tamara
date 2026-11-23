@@ -32,6 +32,7 @@ mod homework;
 mod layers;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod teaching;
 mod usage;
 
@@ -121,11 +122,12 @@ async fn fixture_database(db: SqlitePool) -> (Router, SqlitePool) {
         db: Database::new(db.clone()),
         backups: None,
         auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+        privacy: Default::default(),
     };
     (routes(state), db)
 }
 fn registration(email: &str, token: &str) -> Value {
-    json!({"name":"Lehrkraft Test","email":email,"password":"long-test-password-123","registration_token":token})
+    json!({"name":"Lehrkraft Test","email":email,"password":"long-test-password-123","registration_token":token,"privacy_accepted":true})
 }
 
 #[tokio::test]
@@ -153,6 +155,7 @@ async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
                 &root.join("database.sqlite"),
             ))),
             auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+            privacy: Default::default(),
         },
         &dist,
     );
@@ -686,6 +689,7 @@ async fn serves_frontend_and_api_from_the_same_router() {
             db: Database::new(db),
             backups: None,
             auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+            privacy: Default::default(),
         },
         &dist,
     );
@@ -1363,6 +1367,7 @@ async fn attendance_is_daily_shared_atomic_and_independent_of_periods() {
         db: Database::new(db.clone()),
         backups: None,
         auth: Auth::new(None),
+        privacy: Default::default(),
     };
     let mut reloaded = Client::new(routes(state));
     reloaded.cookie = owner.cookie.clone();

@@ -5,7 +5,20 @@ services:
       - "3000:3000"
     volumes:
       - tamara-data:/data
+      # Operator-provided legal texts (see "Privacy notices" in README.md):
+      # - ./legal:/legal:ro
+    # environment:
+    #   TAMARA_PRIVACY_FILE: /legal/datenschutz.md
+    #   TAMARA_IMPRINT_FILE: /legal/impressum.md
     restart: unless-stopped
+    # Bounds the security log on disk. json-file rotates by size, not age:
+    # size these limits for your traffic, or ship logs to a collector that
+    # deletes entries after the documented retention period (e.g. 90 days).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "10"
 
 volumes:
   tamara-data:

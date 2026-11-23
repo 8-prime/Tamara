@@ -195,3 +195,28 @@ pub(crate) struct AccountDeletion {
     pub(crate) email: String,
     pub(crate) owned_classrooms: Vec<OwnedClassroom>,
 }
+
+/// An administrator action on an account, shown to its owner until dismissed.
+#[derive(Serialize, FromRow)]
+pub(crate) struct AccountNotice {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) created_at: i64,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum NoticeKind {
+    PasswordResetIssued,
+    EmailChanged,
+    AdminGranted,
+    AdminRevoked,
+}
+impl NoticeKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::PasswordResetIssued => "password_reset_issued",
+            Self::EmailChanged => "email_changed",
+            Self::AdminGranted => "admin_granted",
+            Self::AdminRevoked => "admin_revoked",
+        }
+    }
+}

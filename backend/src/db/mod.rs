@@ -9,6 +9,7 @@ pub(crate) mod exports;
 mod homework;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod pupil_history;
 mod teaching;
 pub(crate) mod usage;

@@ -1,5 +1,5 @@
 //! Process configuration, lifecycle and dependency wiring.
-use crate::{api, auth, db, state::AppState};
+use crate::{api, auth, db, privacy, state::AppState};
 use std::sync::Arc;
 
 async fn shutdown_signal() {
@@ -28,6 +28,8 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
         .init();
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/tamara.sqlite".into());
     let (db, database_path) = db::connect(&url).await?;
+    // Configuration errors stop startup before a setup token is printed.
+    let privacy = Arc::new(privacy::Privacy::from_env()?);
     let setup_hash = auth::setup_hash(&db).await?;
     let s = AppState {
         backups: Some(Arc::new(db::backup::Backups::new(
@@ -36,6 +38,7 @@ pub(crate) async fn run() -> std::result::Result<(), Box<dyn std::error::Error>>
         ))),
         db,
         auth: auth::Auth::new(setup_hash),
+        privacy,
     };
     let addr = std::env::var("TAMARA_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;

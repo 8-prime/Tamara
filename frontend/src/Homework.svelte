@@ -18,6 +18,7 @@
   import { onMount, tick } from "svelte";
   import { api, errorMessage, errorStatus } from "./api.ts";
   import Icon from "./Icon.svelte";
+  import { freeTextHint } from "./privacy.ts";
 
   interface Props {
     classId: string;
@@ -700,9 +701,11 @@
           maxlength="10000"
           rows="7"
           placeholder="Was möchtest du zu dieser Hausaufgabe festhalten?"
+          aria-describedby="homework-note-privacy-hint"
           disabled={saving}
         ></textarea>
       </label>
+      <small id="homework-note-privacy-hint" class="free-text-hint">{freeTextHint}</small>
       {#if notePupil.note}<p class="muted">
           Leeren und speichern, um die Notiz zu entfernen.
         </p>{/if}

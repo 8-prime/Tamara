@@ -1,8 +1,9 @@
 use super::Database;
+use super::privacy::notify;
 use super::usage::{Metric, count};
 use crate::{
     error::{Error, ErrorKind, Result, bad, missing},
-    models::{Account, Invitation, Teacher},
+    models::{Account, Invitation, NoticeKind, Teacher},
 };
 
 impl Database {
@@ -330,6 +331,14 @@ impl Database {
             .bind(target)
             .execute(&mut *tx)
             .await?;
+        if current != is_admin {
+            let kind = if is_admin {
+                NoticeKind::AdminGranted
+            } else {
+                NoticeKind::AdminRevoked
+            };
+            notify(&mut tx, actor, target, kind).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -360,6 +369,7 @@ impl Database {
             return Err(missing());
         }
         let expires: i64 = sqlx::query_scalar("INSERT INTO password_resets(token_hash,teacher_id,expires_at) VALUES(?,?,unixepoch()+3600) ON CONFLICT(teacher_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at RETURNING expires_at").bind(token_hash).bind(target).fetch_one(&mut *tx).await?;
+        notify(&mut tx, actor, target, NoticeKind::PasswordResetIssued).await?;
         tx.commit().await?;
         Ok(expires)
     }
@@ -439,6 +449,10 @@ impl Database {
                 "Diese E-Mail-Adresse wird bereits verwendet.".into(),
             ));
         }
+        let previous: Option<String> = sqlx::query_scalar("SELECT email FROM teachers WHERE id=?")
+            .bind(target)
+            .fetch_optional(&mut *tx)
+            .await?;
         let teacher: Teacher = sqlx::query_as(
             "UPDATE teachers SET email=? WHERE id=? RETURNING id,name,email,is_admin",
         )
@@ -447,6 +461,9 @@ impl Database {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
+        if password_hash.is_none() && previous.as_deref() != Some(email) {
+            notify(&mut tx, actor, target, NoticeKind::EmailChanged).await?;
+        }
         tx.commit().await?;
         Ok(teacher)
     }
