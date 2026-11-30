@@ -5,13 +5,19 @@ mod attendance;
 mod auth;
 mod classrooms;
 mod conferences;
+mod data_exports;
 mod error;
 mod exports;
 mod homework;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod pupil_history;
 mod teaching;
+mod two_factor;
+
+#[cfg(test)]
+pub(crate) use auth::client_ip;
 
 use crate::{
     error::{Error, ErrorKind},
@@ -109,15 +115,43 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route("/auth/status", get(auth::auth_status))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
+        .route("/auth/login/second-factor", post(auth::login_second_factor))
+        .route(
+            "/auth/me/two-factor",
+            get(two_factor::status).delete(two_factor::disable),
+        )
+        .route(
+            "/auth/me/two-factor/enrollment",
+            post(two_factor::begin_enrollment),
+        )
+        .route(
+            "/auth/me/two-factor/enrollment/confirm",
+            post(two_factor::confirm_enrollment),
+        )
+        .route(
+            "/auth/me/two-factor/recovery-codes",
+            post(two_factor::regenerate_recovery_codes),
+        )
+        .route(
+            "/admin/two-factor-policy",
+            get(two_factor::policy).put(two_factor::set_policy),
+        )
+        .route("/admin/accounts/{id}/two-factor", delete(two_factor::reset))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).delete(auth::delete_account))
         .route("/auth/me/deletion", get(auth::deletion_preview))
+        .route("/auth/me/export", get(data_exports::account))
         .route("/auth/me/email", axum::routing::put(auth::change_email))
         .route(
             "/auth/me/password",
             axum::routing::put(auth::change_password),
         )
         .route("/auth/reset-password", post(auth::reset_password))
+        .route("/auth/me/notices", get(privacy::notices))
+        .route("/auth/me/notices/{id}", delete(privacy::dismiss))
+        .route("/auth/me/privacy", axum::routing::put(privacy::acknowledge))
+        .route("/legal/privacy", get(privacy::privacy_notice))
+        .route("/legal/imprint", get(privacy::imprint))
         .route("/admin/accounts", get(admin::accounts))
         .route(
             "/admin/accounts/{id}",
@@ -141,7 +175,10 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route("/admin/invitations/{id}", delete(admin::revoke_invitation))
         .route("/admin/backups", post(admin::create_backup))
+        .route("/admin/backups/status", get(admin::backup_status))
+        .route("/admin/export", post(data_exports::school))
         .route("/admin/usage", get(admin::usage))
+        .route("/admin/retention", get(admin::retention))
         .route(
             "/classrooms",
             get(classrooms::classes).post(classrooms::create_class),
@@ -153,7 +190,9 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route(
             "/lessons/{lesson}",
-            get(teaching::lesson).patch(teaching::edit_lesson),
+            get(teaching::lesson)
+                .patch(teaching::edit_lesson)
+                .delete(teaching::delete_lesson),
         )
         .route(
             "/lessons/{lesson}/performances",
@@ -174,6 +213,11 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         .route(
             "/classrooms/{class}/tasks/{task}/completion",
             patch(teaching::complete_task),
+        )
+        .route("/classrooms/{class}", delete(classrooms::delete_class))
+        .route(
+            "/classrooms/{class}/deletion",
+            get(classrooms::deletion_preview),
         )
         .route("/classrooms/{class}/workspace", get(classrooms::workspace))
         .route(
@@ -198,7 +242,9 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
         )
         .route(
             "/classrooms/{class}/homework/{homework}",
-            get(homework::detail).patch(homework::edit),
+            get(homework::detail)
+                .patch(homework::edit)
+                .delete(homework::remove),
         )
         .route(
             "/classrooms/{class}/homework/{homework}/submissions",
@@ -228,8 +274,16 @@ pub(crate) fn routes_with_frontend(s: AppState, dist: &std::path::Path) -> Route
             patch(classrooms::rename_student).delete(classrooms::remove_student),
         )
         .route(
+            "/classrooms/{class}/students/{student}/export",
+            get(data_exports::pupil),
+        )
+        .route(
             "/classrooms/{class}/periods",
             post(assessments::create_period),
+        )
+        .route(
+            "/classrooms/{class}/periods/{period}",
+            delete(assessments::delete_period),
         )
         .route(
             "/classrooms/{class}/periods/{period}/assessments",

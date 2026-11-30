@@ -18,6 +18,7 @@
   import { onMount, tick } from "svelte";
   import { api, errorMessage, errorStatus } from "./api.ts";
   import Icon from "./Icon.svelte";
+  import { freeTextHint } from "./privacy.ts";
 
   interface Props {
     classId: string;
@@ -359,6 +360,28 @@
       saving = false;
     }
   }
+  async function removeHomework() {
+    if (locked || !assignment) return;
+    if (
+      !window.confirm(
+        `„${assignment.title}“ mit allen Abgaben, Notizen zu Abgaben und dem Arbeitsblatt endgültig löschen? Das kann nicht rückgängig gemacht werden.`,
+      )
+    )
+      return;
+    saving = true;
+    error = "";
+    notice = "";
+    try {
+      await api(`${base}/${assignment.id}`, { method: "DELETE" });
+      detail = null;
+      entries = await api(HomeworkSchema.array(), base);
+      notice = "Hausaufgabe gelöscht";
+    } catch (e) {
+      fail(e);
+    } finally {
+      saving = false;
+    }
+  }
   async function removeWorksheet() {
     if (locked || !assignment) return;
     saving = true;
@@ -540,7 +563,11 @@
                 class="secondary small"
                 disabled={locked}
                 onclick={() => setClosed(false)}>Wieder öffnen</button
-              >{/if}
+              >{/if}<button
+              class="secondary small danger-text"
+              disabled={locked}
+              onclick={removeHomework}>Löschen</button
+            >
           </div>
           {#if assignment.worksheet_name}<div class="worksheet-row">
               <a
@@ -700,9 +727,11 @@
           maxlength="10000"
           rows="7"
           placeholder="Was möchtest du zu dieser Hausaufgabe festhalten?"
+          aria-describedby="homework-note-privacy-hint"
           disabled={saving}
         ></textarea>
       </label>
+      <small id="homework-note-privacy-hint" class="free-text-hint">{freeTextHint}</small>
       {#if notePupil.note}<p class="muted">
           Leeren und speichern, um die Notiz zu entfernen.
         </p>{/if}

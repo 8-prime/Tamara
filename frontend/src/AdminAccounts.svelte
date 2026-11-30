@@ -1,8 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { api, errorMessage } from "./api.ts";
-  import { AccountDeletionSchema, AccountSummarySchema, PasswordResetResultSchema, TeacherSchema } from "./models.ts";
-  import type { AccountDeletion, AccountSummary, Teacher } from "./models.ts";
+  import {
+    AccountDeletionSchema,
+    AccountSummarySchema,
+    PasswordResetResultSchema,
+    TeacherSchema,
+    TwoFactorPolicySchema,
+  } from "./models.ts";
+  import type { AccountDeletion, AccountSummary, Teacher, TwoFactorPolicy } from "./models.ts";
   import { filterAccounts, initials, type AccountRoleFilter, type AccountSort } from "./accounts.ts";
   import AccountDeletionForm from "./AccountDeletionForm.svelte";
   import DropdownMenu, { type MenuItem } from "./DropdownMenu.svelte";
@@ -30,6 +36,11 @@
     newEmail = $state(""),
     emailError = $state("");
   let deletionDialog: HTMLDialogElement, deletion = $state<AccountDeletion | null>(null);
+  let policy = $state<TwoFactorPolicy | null>(null);
+  let twoFactorDialog: HTMLDialogElement,
+    twoFactorTarget = $state<AccountSummary | null>(null),
+    adminPassword = $state(""),
+    twoFactorError = $state("");
   const visible = $derived(filterAccounts(accounts, query, role, sort));
   const adminCount = $derived(accounts.filter((a) => a.is_admin).length);
 
@@ -37,10 +48,59 @@
     accounts = await api(AccountSummarySchema.array(), "/admin/accounts");
   }
   onMount(() => {
-    refresh()
+    Promise.all([refresh(), api(TwoFactorPolicySchema, "/admin/two-factor-policy").then((p) => (policy = p))])
       .catch((e) => (error = errorMessage(e)))
       .finally(() => (loading = false));
   });
+  function setPolicy(input: HTMLInputElement) {
+    const required = input.checked;
+    return run(async () => {
+      try {
+        policy = await api(TwoFactorPolicySchema, "/admin/two-factor-policy", {
+          method: "PUT",
+          body: JSON.stringify({ required }),
+        });
+      } catch (e) {
+        // Show the stored setting again.
+        input.checked = !required;
+        throw e;
+      }
+      notice = required
+        ? "Die Zwei-Faktor-Anmeldung ist jetzt für alle Konten verpflichtend. Konten ohne zweiten Faktor müssen ihn nach der Anmeldung einrichten."
+        : "Die Zwei-Faktor-Anmeldung ist nicht mehr verpflichtend.";
+    });
+  }
+  async function openTwoFactorReset(account: AccountSummary) {
+    twoFactorTarget = account;
+    adminPassword = "";
+    twoFactorError = "";
+    error = "";
+    notice = "";
+    await tick();
+    twoFactorDialog.showModal();
+  }
+  async function resetTwoFactor(event: SubmitEvent) {
+    event.preventDefault();
+    const target = twoFactorTarget;
+    if (!target) return;
+    busy = true;
+    twoFactorError = "";
+    try {
+      await api(`/admin/accounts/${target.id}/two-factor`, {
+        method: "DELETE",
+        body: JSON.stringify({ password: adminPassword }),
+      });
+      twoFactorDialog.close();
+      notice = `Die Zwei-Faktor-Anmeldung von ${target.name} wurde zurückgesetzt. Die Lehrkraft meldet sich jetzt nur mit dem Passwort an${policy?.required || policy?.required_by_environment ? " und muss danach eine neue Authenticator-App einrichten" : ""}.`;
+      await refresh();
+    } catch (e) {
+      if (twoFactorDialog.open) twoFactorError = errorMessage(e);
+      else error = errorMessage(e);
+    } finally {
+      busy = false;
+      adminPassword = "";
+    }
+  }
   async function run(action: () => Promise<void>) {
     busy = true;
     error = "";
@@ -63,6 +123,9 @@
     return [
       { label: "E-Mail-Adresse ändern", onselect: () => openEmail(account) },
       { label: "Passwort-Rücksetzlink erstellen", onselect: () => issueReset(account) },
+      ...(account.two_factor_enabled
+        ? [{ label: "Zwei-Faktor-Anmeldung zurücksetzen …", onselect: () => openTwoFactorReset(account) }]
+        : []),
       roleItem,
       { label: "Konto löschen …", onselect: () => previewDeletion(account), danger: true, separated: true },
     ];
@@ -189,6 +252,30 @@
   </div>
 {/if}
 
+{#if policy}
+  <section class="policy" aria-labelledby="two-factor-policy">
+    <label class="toggle">
+      <input
+        type="checkbox"
+        checked={policy.required || policy.required_by_environment}
+        disabled={busy || policy.required_by_environment}
+        onchange={(e) => setPolicy(e.currentTarget)}
+      />
+      <span>
+        <strong id="two-factor-policy">2FA für alle Konten verpflichtend</strong>
+        <small class="muted">
+          {#if policy.required_by_environment}
+            Durch die Serverkonfiguration (TAMARA_REQUIRE_2FA) vorgegeben.
+          {:else}
+            Konten ohne Authenticator-App können nach der Anmeldung nur die Einrichtung öffnen. Richte zuerst deine eigene
+            Zwei-Faktor-Anmeldung unter „Mein Konto“ ein.
+          {/if}
+        </small>
+      </span>
+    </label>
+  </section>
+{/if}
+
 <div class="toolbar">
   <label class="search"
     ><span class="sr-only">Konten durchsuchen</span><Icon name="search" /><input
@@ -215,7 +302,7 @@
 <section class="account-list" aria-label="Konten">
   {#if !loading && accounts.length}
     <div class="row head" aria-hidden="true">
-      <span>Konto</span><span>Rolle</span><span>Eigene Klassen</span><span>Registriert</span><span></span>
+      <span>Konto</span><span>Rolle</span><span>2FA</span><span>Eigene Klassen</span><span>Registriert</span><span></span>
     </div>
   {/if}
   <ul>
@@ -230,6 +317,10 @@
         </div>
         <div class="details">
         <span><span class="badge" class:admin={account.is_admin}>{account.is_admin ? "Administration" : "Lehrkraft"}</span></span>
+        <span class="meta"
+          ><span class="mobile-label">2FA:{" "}</span>{#if account.two_factor_enabled}<span class="badge admin">Aktiv</span
+            >{:else}<span class="muted">Nicht eingerichtet</span>{/if}</span
+        >
         <span class="meta"><span class="mobile-label">Eigene Klassen:{" "}</span>{account.owned_classrooms}</span>
         <span class="meta"
           ><span class="mobile-label">Registriert{" "}</span>{new Date(account.created_at * 1000).toLocaleDateString("de-DE")}</span
@@ -284,6 +375,54 @@
 </dialog>
 
 <dialog
+  bind:this={twoFactorDialog}
+  aria-labelledby="account-two-factor-title"
+  oncancel={(e) => {
+    if (busy) e.preventDefault();
+  }}
+  onclose={() => {
+    twoFactorTarget = null;
+    twoFactorError = "";
+    adminPassword = "";
+  }}
+>
+  {#if twoFactorTarget}
+    <form class="modal-content" onsubmit={resetTwoFactor}>
+      <div class="modal-top">
+        <span class="eyebrow">KONTO</span><button
+          type="button"
+          class="icon-button"
+          disabled={busy}
+          onclick={() => twoFactorDialog.close()}
+          aria-label="Schließen">×</button
+        >
+      </div>
+      <h2 id="account-two-factor-title">Zwei-Faktor-Anmeldung zurücksetzen?</h2>
+      <p>
+        Nur wenn {twoFactorTarget.name} keinen Zugriff mehr auf die Authenticator-App und die Wiederherstellungscodes hat.
+        Danach genügt das Passwort zur Anmeldung, bis eine neue App eingerichtet ist. Prüfe vorher, dass die Anfrage
+        wirklich von der Lehrkraft stammt.
+      </p>
+      {#if twoFactorError}<div class="alert" role="alert">{twoFactorError}</div>{/if}
+      <input class="sr-only" type="email" value={teacher.email} autocomplete="username" readonly tabindex="-1" aria-hidden="true" />
+      <label
+        >Dein Passwort zur Bestätigung<input
+          type="password"
+          bind:value={adminPassword}
+          autocomplete="current-password"
+          maxlength="256"
+          required
+        /></label
+      >
+      <div class="modal-actions">
+        <button type="button" class="secondary" disabled={busy} onclick={() => twoFactorDialog.close()}>Abbrechen</button
+        ><button class="primary danger" disabled={busy}>Zurücksetzen</button>
+      </div>
+    </form>
+  {/if}
+</dialog>
+
+<dialog
   class="wide"
   bind:this={deletionDialog}
   aria-labelledby="account-deletion-title"
@@ -309,6 +448,34 @@
 </dialog>
 
 <style>
+  .policy {
+    margin-bottom: 14px;
+    padding: 12px 16px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .toggle {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    cursor: pointer;
+  }
+  .toggle input {
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    flex: none;
+  }
+  .toggle > span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .toggle small {
+    font-size: 12px;
+    font-weight: 400;
+  }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -350,7 +517,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 40px;
+    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 40px;
     align-items: center;
     gap: 14px;
     padding: 12px 16px;

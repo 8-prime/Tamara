@@ -1,19 +1,23 @@
 //! SQLite queries, relational invariants and aggregate transactions.
-mod accounts;
+pub(crate) mod accounts;
 mod assessments;
 mod attendance;
 pub(crate) mod backup;
 mod classrooms;
 mod conferences;
+pub(crate) mod data_exports;
 pub(crate) mod exports;
 mod homework;
+pub(crate) mod lifecycle;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod pupil_history;
 mod teaching;
+pub(crate) mod totp;
 pub(crate) mod usage;
 
-use crate::pdf;
+use crate::{pdf, retention::Retention};
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
@@ -23,24 +27,36 @@ use std::{path::PathBuf, time::Duration};
 #[derive(Clone)]
 pub(crate) struct Database {
     pool: SqlitePool,
+    retention: Retention,
 }
 
 impl Database {
     #[cfg(test)]
     pub(crate) fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            retention: Retention::default(),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn with_retention(mut self, retention: Retention) -> Self {
+        self.retention = retention;
+        self
     }
 }
 
 pub(crate) async fn connect(
     url: &str,
+    retention: Retention,
 ) -> std::result::Result<(Database, PathBuf), Box<dyn std::error::Error>> {
     let options: SqliteConnectOptions = url
         .parse::<SqliteConnectOptions>()?
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-        .busy_timeout(Duration::from_secs(10));
+        .busy_timeout(Duration::from_secs(10))
+        // Overwrite deleted content instead of leaving it in free pages.
+        .pragma("secure_delete", "ON");
     if let Some(parent) = options
         .get_filename()
         .parent()
@@ -53,7 +69,10 @@ pub(crate) async fn connect(
         .max_connections(5)
         .connect_with(options)
         .await?;
-    let db = Database { pool: db };
+    let db = Database {
+        pool: db,
+        retention,
+    };
     db.initialize().await?;
     Ok((db, database_path))
 }
@@ -95,5 +114,28 @@ impl Database {
         }
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn connections_overwrite_deleted_content() {
+        let path =
+            std::env::temp_dir().join(format!("tamara-secure-delete-{}.sqlite", crate::util::id()));
+        let (db, _) = super::connect(&format!("sqlite:{}", path.display()), Default::default())
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            let enabled: i64 = sqlx::query_scalar("PRAGMA secure_delete")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+            assert_eq!(enabled, 1);
+        }
+        db.pool.close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

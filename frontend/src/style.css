@@ -1454,6 +1454,19 @@ dialog::backdrop {
   gap: 10px;
   margin-top: 28px;
 }
+.backup-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  font-size: 12px;
+  margin: 16px 0 0;
+}
+.backup-status dt {
+  color: var(--muted);
+}
+.backup-status dd {
+  margin: 0;
+}
 .info-box {
   margin-top: 18px;
   font-size: 11px;
@@ -3296,4 +3309,8 @@ kbd {
   .class-roster .collaborator {
     flex-wrap: wrap;
   }
+}
+
+.retention-banner {
+  margin-bottom: 16px;
 }

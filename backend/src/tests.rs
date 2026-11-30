@@ -28,11 +28,16 @@ use tower::ServiceExt;
 
 mod accounts;
 mod conferences;
+mod data_exports;
 mod homework;
+mod join_codes;
 mod layers;
+mod lifecycle;
 mod notes;
 mod parent_conferences;
+mod privacy;
 mod teaching;
+mod two_factor;
 mod usage;
 
 struct Client {
@@ -121,15 +126,50 @@ async fn fixture_database(db: SqlitePool) -> (Router, SqlitePool) {
         db: Database::new(db.clone()),
         backups: None,
         auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+        privacy: Default::default(),
     };
     (routes(state), db)
 }
+#[derive(Clone)]
+struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+/// Process-wide log capture. A global subscriber is required: thread-scoped
+/// subscribers miss callsites that parallel tests registered first.
+fn security_logs() -> &'static LogBuffer {
+    static LOGS: std::sync::OnceLock<LogBuffer> = std::sync::OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buffer = LogBuffer(Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(buffer.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        buffer
+    })
+}
 fn registration(email: &str, token: &str) -> Value {
-    json!({"name":"Lehrkraft Test","email":email,"password":"long-test-password-123","registration_token":token})
+    json!({"name":"Lehrkraft Test","email":email,"password":"long-test-password-123","registration_token":token,"privacy_accepted":true})
 }
 
-#[tokio::test]
-async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
+/// Builds a router with a file database and the given backup configuration.
+async fn backup_fixture(
+    config: backup::BackupConfig,
+) -> (std::path::PathBuf, std::path::PathBuf, Router, SqlitePool) {
     let root = std::env::temp_dir().join(format!("tamara-backup-api-{}", id()));
     let dist = root.join("frontend");
     std::fs::create_dir_all(&dist).unwrap();
@@ -151,13 +191,22 @@ async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
             backups: Some(Arc::new(backup::Backups::new(
                 Database::new(db.clone()),
                 &root.join("database.sqlite"),
+                config,
             ))),
             auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+            privacy: Default::default(),
         },
         &dist,
     );
+    (root, dist, app, db)
+}
+
+async fn backup_clients(app: &Router) -> (Client, Client) {
     let mut admin = Client::new(app.clone());
     admin.call("/admin/backups", "POST", Value::Null, 401).await;
+    admin
+        .call("/admin/backups/status", "GET", Value::Null, 401)
+        .await;
     admin
         .call(
             "/auth/register",
@@ -189,9 +238,32 @@ async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
             200,
         )
         .await;
+    (admin, teacher)
+}
+
+#[tokio::test]
+async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
+    let identity = age::x25519::Identity::generate();
+    let config =
+        backup::BackupConfig::new(Some(&identity.to_public().to_string()), None, None, None)
+            .unwrap();
+    let (root, _dist, app, db) = backup_fixture(config).await;
+    let html = "<!doctype html><title>Tamara</title>";
+    let (mut admin, mut teacher) = backup_clients(&app).await;
     teacher
         .call("/admin/backups", "POST", Value::Null, 403)
         .await;
+    teacher
+        .call("/admin/backups/status", "GET", Value::Null, 403)
+        .await;
+    let status = admin
+        .call("/admin/backups/status", "GET", Value::Null, 200)
+        .await;
+    assert_eq!(
+        status,
+        json!({"enabled":true,"encrypted":true,"recipients":1,"retention_days":7,
+            "manual_retention_days":30,"last_automatic_backup":null})
+    );
     admin
         .raw("/admin/backups", "POST", Value::Null, 403, false)
         .await;
@@ -203,7 +275,24 @@ async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
         .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(archives.len(), 1);
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&archives[0]).unwrap()).unwrap();
+    assert!(
+        archives[0]
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(".zip.age")
+    );
+    let mut zip = Vec::new();
+    std::io::copy(
+        &mut age::Decryptor::new(std::fs::File::open(&archives[0]).unwrap())
+            .unwrap()
+            .decrypt(std::iter::once(&identity as &dyn age::Identity))
+            .unwrap(),
+        &mut zip,
+    )
+    .unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
     assert_eq!(archive.len(), 1);
     assert!(archive.by_name("database.sqlite").unwrap().size() > 0);
     admin
@@ -231,6 +320,25 @@ async fn only_admins_can_create_backups_and_archives_are_not_exposed() {
         );
     }
     drop(archive);
+    db.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn backups_are_disabled_without_an_encryption_key() {
+    let config = backup::BackupConfig::new(None, None, None, None).unwrap();
+    let (root, _dist, app, db) = backup_fixture(config).await;
+    let (mut admin, _teacher) = backup_clients(&app).await;
+    let error = admin.call("/admin/backups", "POST", Value::Null, 503).await;
+    assert!(error["error"].as_str().unwrap().contains("deaktiviert"));
+    assert!(!root.join("database.sqlite.backups").exists());
+    assert_eq!(
+        admin
+            .call("/admin/backups/status", "GET", Value::Null, 200)
+            .await,
+        json!({"enabled":false,"encrypted":false,"recipients":0,"retention_days":7,
+            "manual_retention_days":30,"last_automatic_backup":null})
+    );
     db.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -686,6 +794,7 @@ async fn serves_frontend_and_api_from_the_same_router() {
             db: Database::new(db),
             backups: None,
             auth: Auth::new(Some(hash("fixture-setup-token-at-least-24-characters"))),
+            privacy: Default::default(),
         },
         &dist,
     );
@@ -1363,6 +1472,7 @@ async fn attendance_is_daily_shared_atomic_and_independent_of_periods() {
         db: Database::new(db.clone()),
         backups: None,
         auth: Auth::new(None),
+        privacy: Default::default(),
     };
     let mut reloaded = Client::new(routes(state));
     reloaded.cookie = owner.cookie.clone();

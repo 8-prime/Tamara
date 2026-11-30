@@ -10,6 +10,8 @@ pub(crate) enum ErrorKind {
     TooManyRequests,
     Unavailable,
     PayloadTooLarge,
+    /// Signed in, but the account must set up two-factor authentication first.
+    TwoFactorSetupRequired,
 }
 
 #[derive(Debug)]

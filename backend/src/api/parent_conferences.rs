@@ -7,7 +7,7 @@ use crate::{
 use axum::{
     Json,
     body::{Body, Bytes},
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::{HeaderValue, StatusCode, header},
     response::Response,
 };
@@ -38,8 +38,11 @@ pub(super) async fn pupils(
 pub(super) async fn list(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
 ) -> Result<Json<Vec<Value>>> {
-    Ok(Json(s.db.parent_conferences(&t.id).await?))
+    let conferences = s.db.parent_conferences(&t.id).await?;
+    super::privacy::log_read(&s, &t.id, None, &route);
+    Ok(Json(conferences))
 }
 pub(super) async fn save(
     State(s): State<AppState>,
@@ -107,9 +110,13 @@ pub(super) async fn remove_review(
 pub(super) async fn documents(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Value>>> {
-    Ok(Json(s.db.parent_documents(&t.id, &id).await?))
+    let documents = s.db.parent_documents(&t.id, &id).await?;
+    let (_, class) = s.db.parent_conference_pupil(&t.id, &id).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
+    Ok(Json(documents))
 }
 pub(super) async fn upload(
     State(s): State<AppState>,
@@ -133,9 +140,12 @@ pub(super) async fn upload(
 pub(super) async fn download(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path((id, document)): Path<(String, String)>,
 ) -> Result<Response> {
     let (name, bytes) = s.db.parent_document(&t.id, &id, &document).await?;
+    let (_, class) = s.db.parent_conference_pupil(&t.id, &id).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
     let encoded: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
     let mut r = Response::new(Body::from(bytes));
     r.headers_mut().insert(

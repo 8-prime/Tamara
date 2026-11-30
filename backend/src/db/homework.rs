@@ -105,6 +105,21 @@ impl Database {
         Ok(())
     }
 
+    /// Deletes an assignment with its submissions, notes and worksheet.
+    pub(crate) async fn delete_homework(&self, class: &str, homework: &str) -> Result<()> {
+        if sqlx::query("DELETE FROM homework WHERE id=? AND classroom_id=?")
+            .bind(homework)
+            .bind(class)
+            .execute(&self.pool)
+            .await?
+            .rows_affected()
+            != 1
+        {
+            return Err(missing());
+        }
+        Ok(())
+    }
+
     pub(crate) async fn homework(&self, class: &str) -> Result<Vec<Homework>> {
         Ok(sqlx::query_as(&format!(
             "{SELECT_HOMEWORK} WHERE h.classroom_id=? ORDER BY h.due_date,h.created_at,h.id"

@@ -2153,3 +2153,37 @@ dialog::backdrop {
 .lesson-tools > .secondary {
   margin-bottom: 12px;
 }
+
+/* Privacy notices and legal links. */
+.auth-form > .privacy-consent {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 19px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.privacy-consent input[type="checkbox"] {
+  margin-top: 1px;
+}
+.auth-legal {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+.sidebar-legal {
+  padding: 10px 6px 0;
+}
+.free-text-hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+@media (max-width: 700px) {
+  .sidebar-legal {
+    display: none;
+  }
+}

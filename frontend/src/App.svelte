@@ -1,12 +1,15 @@
 <script lang="ts">
   import {
     AuthStatusSchema,
+    BackupStatusSchema,
     CatalogSchema,
     ClassroomSchema,
     IdSchema,
     InvitationResultSchema,
     InvitationSchema,
     LessonSchema,
+    LoginResultSchema,
+    MeSchema,
     TeacherSchema,
     WorkspaceSchema,
   } from "./models.ts";
@@ -15,10 +18,12 @@
     Assessment,
     Teacher,
     Invitation,
+    InvitationResult,
     Classroom,
     Lesson,
     Criterion,
     Workspace,
+    BackupStatus,
   } from "./models.ts";
   import { onMount, tick } from "svelte";
   import { api, errorMessage, errorStatus } from "./api.ts";
@@ -28,6 +33,8 @@
   import DropdownMenu from "./DropdownMenu.svelte";
   import { initials } from "./accounts.ts";
   import ResetPassword from "./ResetPassword.svelte";
+  import TwoFactorSettings from "./TwoFactorSettings.svelte";
+  import { isSetupRequired } from "./two-factor.ts";
   import Status from "./Status.svelte";
   import Icon from "./Icon.svelte";
   import Attendance from "./Attendance.svelte";
@@ -40,17 +47,35 @@
   import Teaching from "./Teaching.svelte";
   import Tasks from "./Tasks.svelte";
   import Usage from "./Usage.svelte";
+  import Retention from "./Retention.svelte";
+  import { retentionNotice } from "./retention.ts";
+  import JoinCodes from "./JoinCodes.svelte";
+  import { codeFromFragment, codeRequest, newDraft, type CodeDraft } from "./join-codes.ts";
+  import SchoolExport from "./SchoolExport.svelte";
   import { readRoute, workspaceUrl, workAreas } from "./navigation.ts";
+  import { legalPageFor, legalPages } from "./privacy.ts";
+  import LegalPage from "./LegalPage.svelte";
+  import LegalLinks from "./LegalLinks.svelte";
+  import PrivacyNotices from "./PrivacyNotices.svelte";
+  // Legal pages are public and rendered without the sign-in flow.
+  const legalPage = legalPageFor(window.location.pathname);
   let feature = $state("dashboard");
   let accountOpen = $state(false), resetToken = $state("");
   function clearAccount() {
     clearMemory(); loadVersion++;
     teacher = null; workspace = null; classrooms = []; catalog = [];
-    invitations = []; invitationToken = ""; classId = ""; periodId = "";
+    invitations = []; createdCode = null; classId = ""; periodId = "";
     accountOpen = false; password = ""; email = ""; notice = ""; error = "";
+    twoFactorSetup = false; loginChallenge = ""; secondFactorCode = "";
     window.history.replaceState({}, "", "/");
   }
-  async function refreshTeacher() { teacher = await api(TeacherSchema, "/auth/me"); }
+  /** Loads the signed-in teacher; required but missing 2FA blocks the app. */
+  async function loadMe() {
+    const me = await api(MeSchema, "/auth/me");
+    teacher = { id: me.id, name: me.name, email: me.email, is_admin: me.is_admin };
+    twoFactorSetup = me.two_factor_setup_required;
+  }
+  async function refreshTeacher() { await loadMe(); }
   async function adminRoleChanged() {
     await refreshTeacher();
     if (!teacher?.is_admin) navigate("dashboard");
@@ -65,13 +90,20 @@
   let homeworkTab = $state("open"),
     homeworkSubject = $state("");
   let teacher = $state<Teacher | null>(null),
+    twoFactorSetup = $state(false),
+    loginChallenge = $state(""),
+    secondFactorCode = $state(""),
     booting = $state(true),
     authMode = $state("login"),
     setupRequired = $state(false),
-    registrationToken = $state("");
+    registrationToken = $state(""),
+    privacyAccepted = $state(false);
   let invitations = $state<Invitation[]>([]),
-    invitationToken = $state("");
-  let backupCreated = $state(false);
+    createdCode = $state<InvitationResult | null>(null),
+    codeDraft = $state<CodeDraft>(newDraft(Math.floor(Date.now() / 1000)));
+  let backupCreated = $state(false),
+    backupStatus = $state<BackupStatus | null>(null);
+  let schoolExportOpen = $state(false);
   let email = $state(""),
     password = $state(""),
     accountName = $state("");
@@ -205,6 +237,10 @@
   }
   function fail(e: unknown) {
     error = errorMessage(e);
+    if (isSetupRequired(e)) {
+      twoFactorSetup = true;
+      error = "";
+    }
     if (errorStatus(e) === 401) {
       clearAccount();
       error = errorMessage(e);
@@ -218,17 +254,29 @@
     selected = new Set();
   }
   onMount(async () => {
+    if (legalPage) {
+      booting = false;
+      return;
+    }
     try {
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       resetToken = fragment.get("reset-password") || "";
       if (resetToken) window.history.replaceState({}, "", window.location.pathname);
+      // Join links (/register#code=…) prefill registration; the code never
+      // stays in the address bar or history.
+      const joinCode = resetToken ? "" : codeFromFragment(window.location.hash);
+      if (joinCode || window.location.pathname === "/register") {
+        window.history.replaceState({}, "", "/");
+        if (joinCode) registrationToken = joinCode;
+        authMode = "register";
+      }
       await removeLegacyStorage();
       if (resetToken) { clearMemory(); return; }
       const status = await api(AuthStatusSchema, "/auth/status");
       setupRequired = status.setup_required;
       if (setupRequired) authMode = "register";
-      teacher = await api(TeacherSchema, "/auth/me");
-      await initialize();
+      await loadMe();
+      if (!twoFactorSetup) await initialize();
     } catch (e) {
       if (errorStatus(e) !== 401) error = errorMessage(e);
     } finally {
@@ -315,6 +363,38 @@
     error = "";
     notice = "";
     writeRoute();
+  }
+  async function classDeleted() {
+    classId = "";
+    workspace = null;
+    periodId = "";
+    studentId = "";
+    feature = "dashboard";
+    routePupil = "";
+    routeLesson = "";
+    routeDate = "";
+    await initialize(true);
+  }
+  async function deletePeriod() {
+    const period = currentPeriod;
+    if (!period || saving || busy || loading) return;
+    if (
+      !window.confirm(
+        `Den Beurteilungszeitraum „${period.name}“ mit allen Kompetenzbewertungen endgültig löschen? Kopien dieses Zeitraums bleiben erhalten. Das kann nicht rückgängig gemacht werden.`,
+      )
+    )
+      return;
+    busy = true;
+    error = "";
+    try {
+      await api(`/classrooms/${classId}/periods/${period.id}`, { method: "DELETE" });
+      periodId = "";
+      await loadWorkspace("");
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
   }
   async function refreshClasses() {
     classrooms = await api(ClassroomSchema.array(), "/classrooms");
@@ -424,7 +504,7 @@
     busy = true;
     error = "";
     try {
-      teacher = await api(TeacherSchema,
+      const result = await api(LoginResultSchema,
         "/auth/" + (authMode === "login" ? "login" : "register"),
         {
           method: "POST",
@@ -433,17 +513,59 @@
             password,
             name: accountName,
             registration_token: registrationToken,
+            ...(authMode === "register" ? { privacy_accepted: privacyAccepted } : {}),
           }),
         },
       );
       password = "";
       registrationToken = "";
+      privacyAccepted = false;
       setupRequired = false;
-      await initialize();
+      if ("challenge" in result) {
+        // Correct password; no session until the second factor is confirmed.
+        loginChallenge = result.challenge;
+        secondFactorCode = "";
+        await tick();
+        document.querySelector<HTMLInputElement>("#second-factor-code")?.focus();
+        return;
+      }
+      await signedIn();
     } catch (e) {
       fail(e);
     } finally {
       busy = false;
+    }
+  }
+  async function signedIn() {
+    await loadMe();
+    if (!twoFactorSetup) await initialize();
+  }
+  async function completeLogin(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      await api(TeacherSchema, "/auth/login/second-factor", {
+        method: "POST",
+        body: JSON.stringify({ challenge: loginChallenge, code: secondFactorCode.trim() }),
+      });
+      loginChallenge = "";
+      secondFactorCode = "";
+      await signedIn();
+    } catch (e) {
+      error = errorMessage(e);
+      // Too many attempts discard the challenge: start again with the password.
+      if (errorStatus(e) === 429) loginChallenge = "";
+    } finally {
+      busy = false;
+    }
+  }
+  async function twoFactorEnabled() {
+    twoFactorSetup = false;
+    try {
+      await initialize();
+    } catch (e) {
+      fail(e);
     }
   }
   async function signout() {
@@ -565,10 +687,19 @@
     fieldNames = "";
     fieldEmail = "";
     fieldSource = "";
-    invitationToken = "";
+    createdCode = null;
+    if (kind === "invites") codeDraft = newDraft(Math.floor(Date.now() / 1000));
     backupCreated = false;
+    backupStatus = null;
     await tick();
     dialog?.showModal();
+    if (kind === "backup") {
+      try {
+        backupStatus = await api(BackupStatusSchema, "/admin/backups/status");
+      } catch (e) {
+        fail(e);
+      }
+    }
     if (kind === "invites") {
       try {
         invitations = await api(InvitationSchema.array(), "/admin/invitations");
@@ -591,15 +722,20 @@
       if (modal === "backup") {
         await api("/admin/backups", { method: "POST" });
         backupCreated = true;
+        backupStatus = await api(BackupStatusSchema, "/admin/backups/status");
         return;
       }
       if (modal === "invites") {
-        const r = await api(InvitationResultSchema, "/admin/invitations", {
+        const built = codeRequest(codeDraft, Math.floor(Date.now() / 1000));
+        if ("error" in built) {
+          error = built.error;
+          return;
+        }
+        createdCode = await api(InvitationResultSchema, "/admin/invitations", {
           method: "POST",
-          body: JSON.stringify({ label: fieldName }),
+          body: JSON.stringify(built.request),
         });
-        invitationToken = r.token;
-        fieldName = "";
+        codeDraft = newDraft(Math.floor(Date.now() / 1000));
         invitations = await api(InvitationSchema.array(), "/admin/invitations");
         busy = false;
         return;
@@ -751,6 +887,9 @@
   const profileItems = $derived([
     { label: "Mein Konto", onselect: () => (accountOpen = true) },
     ...(teacher?.is_admin ? [{ label: "Konten verwalten", onselect: () => navigate("accounts") }] : []),
+    // New tab: leaving the app would discard unsaved in-memory drafts.
+    { label: legalPages.privacy.title, onselect: () => window.open(legalPages.privacy.path, "_blank", "noopener"), separated: true },
+    { label: legalPages.imprint.title, onselect: () => window.open(legalPages.imprint.path, "_blank", "noopener") },
     { label: "Abmelden", onselect: signout, separated: true },
   ]);
   const searchResults = $derived(
@@ -795,7 +934,9 @@
 
 <svelte:window onkeydown={quickNote} />
 
-{#if booting}
+{#if legalPage}
+  <LegalPage page={legalPage} />
+{:else if booting}
   <div class="boot">
     <div class="brand-mark">t<span>✳</span></div>
     <p>Tamara wird geladen …</p>
@@ -824,6 +965,36 @@
       <small>Dein Werkzeug für den Schulalltag.</small>
     </section>
     <section class="auth-form-area">
+      {#if loginChallenge}
+      <form onsubmit={completeLogin} class="auth-form">
+        <span class="eyebrow">ZWEI-FAKTOR-ANMELDUNG</span>
+        <h2>Noch ein Schritt.</h2>
+        <p>Gib den sechsstelligen Code aus deiner Authenticator-App ein, oder einen deiner Wiederherstellungscodes.</p>
+        {#if error}<div class="alert" role="alert">{error}</div>{/if}
+        <label
+          >Code<input
+            id="second-factor-code"
+            bind:value={secondFactorCode}
+            autocomplete="one-time-code"
+            inputmode="text"
+            maxlength="32"
+            required
+            placeholder="123456"
+          /></label
+        ><button class="primary auth-submit" disabled={busy}>{busy ? "Einen Moment …" : "Bestätigen →"}</button>
+        <p class="auth-toggle">
+          <button
+            type="button"
+            class="text-button"
+            onclick={() => {
+              loginChallenge = "";
+              secondFactorCode = "";
+              error = "";
+            }}>Zurück zur Anmeldung</button
+          >
+        </p>
+      </form>
+      {:else}
       <form onsubmit={authenticate} class="auth-form">
         <span class="eyebrow">WILLKOMMEN BEI TAMARA</span>
         <h2>
@@ -881,7 +1052,13 @@
               ? "Mindestens 12 Zeichen"
               : "Dein Passwort"}
           /></label
-        ><button class="primary auth-submit" disabled={busy}
+        >{#if authMode === "register"}<label class="privacy-consent"
+            ><input type="checkbox" bind:checked={privacyAccepted} required /><span
+              >Ich habe die <a href={legalPages.privacy.path} target="_blank" rel="noopener"
+                >Datenschutzhinweise und Nutzungsbedingungen</a
+              > gelesen.</span
+            ></label
+          >{/if}<button class="primary auth-submit" disabled={busy}
           >{busy
             ? "Einen Moment …"
             : authMode === "login"
@@ -899,7 +1076,34 @@
             }}>{authMode === "login" ? "Konto erstellen" : "Anmelden"}</button
           >
         </p>
+        <div class="auth-legal"><LegalLinks /></div>
       </form>
+      {/if}
+    </section>
+  </main>
+{:else if twoFactorSetup}
+  <main class="auth-layout">
+    <section class="auth-story">
+      <a class="wordmark" href="/"
+        ><span class="brand-mark"><Icon name="leaf" size={29} /></span>Tamara</a
+      >
+      <div>
+        <span class="eyebrow light">KONTO SCHÜTZEN</span>
+        <h1>Zwei Faktoren.<br /><em>Mehr Schutz.</em></h1>
+        <p>Deine Schule verlangt für alle Konten eine Anmeldung mit Passwort und Authenticator-App.</p>
+      </div>
+      <small>Angemeldet als {teacher.email}</small>
+    </section>
+    <section class="auth-form-area">
+      <div class="auth-form">
+        <span class="eyebrow">ZWEI-FAKTOR-ANMELDUNG EINRICHTEN</span>
+        <h2>Bevor es weitergeht.</h2>
+        {#if error}<div class="alert" role="alert">{error}</div>{/if}
+        <TwoFactorSettings email={teacher.email} forced bind:busy onenabled={twoFactorEnabled} />
+        <p class="auth-toggle">
+          <button type="button" class="text-button" disabled={busy} onclick={signout}>Abmelden</button>
+        </p>
+      </div>
     </section>
   </main>
 {:else}
@@ -979,6 +1183,12 @@
           disabled={saving || loading || busy}
           ><Icon name="backup" /> Datenbank sichern</button
         >
+        <button
+          class="new-class admin-nav"
+          onclick={() => (schoolExportOpen = true)}
+          disabled={saving || loading || busy}
+          ><Icon name="folder" /> Gesamtexport</button
+        >
         <a
           class="new-class admin-nav"
           class:active={feature === "usage"}
@@ -988,10 +1198,20 @@
           onclick={(e) => navigate("usage", e)}
           ><Icon name="chart" /> Nutzungsstatistik</a
         >
+        <a
+          class="new-class admin-nav"
+          class:active={feature === "retention"}
+          href={workspaceUrl(classId, "retention")}
+          aria-current={feature === "retention" ? "page" : undefined}
+          aria-disabled={saving || loading || busy}
+          onclick={(e) => navigate("retention", e)}
+          ><Icon name="calendar" /> Aufbewahrung</a
+        >
       {/if}
       <div class="sidebar-footer">
         <Icon name="leaf" /><span>Mehr Zeit für deine Klasse.</span>
       </div>
+      <div class="sidebar-legal"><LegalLinks /></div>
     </aside>
     <main class="main-area">
       <header class="topbar">
@@ -1032,10 +1252,11 @@
         </div>
       </header>
       <div class="page-content">
+        <PrivacyNotices />
         {#if feature !== "dashboard"}<div class="workspace-breadcrumb">
             {feature === "calendar"
               ? "Mein Unterricht"
-              : ["accounts", "usage"].includes(feature)
+              : ["accounts", "usage", "retention"].includes(feature)
                 ? "Administration"
                 : currentClass?.name || "Dein Arbeitsplatz"}<span>›</span
             >{currentArea?.label}
@@ -1087,6 +1308,12 @@
               aria-label="Fehlermeldung schließen">×</button
             >
           </div>{/if}
+        {#if !currentArea?.global && currentClass?.deletion_warning && currentClass.deletion_on}<div
+            class="info-box retention-banner"
+            role="status"
+          >
+            {retentionNotice(currentClass.deletion_on, new Date().toISOString().slice(0, 10))}
+          </div>{/if}
         {#if ["dashboard", "calendar", "performances", "materials"].includes(feature)}
           <Teaching
             bind:this={teachingView}
@@ -1119,6 +1346,11 @@
           {:else}<div class="empty-panel">
               <h2>Kein Zugriff</h2>
               <p>Konten können nur von der Administration verwaltet werden.</p>
+            </div>{/if}
+        {:else if feature === "retention"}
+          {#if teacher.is_admin}<Retention onerror={fail} />{:else}<div class="empty-panel">
+              <h2>Kein Zugriff</h2>
+              <p>Die Aufbewahrungsübersicht ist nur für die Administration sichtbar.</p>
             </div>{/if}
         {:else if feature === "usage"}
           {#if teacher.is_admin}<Usage onerror={fail} />{:else}<div
@@ -1170,6 +1402,7 @@
               disabled={busy || !!modal}
               onerror={fail}
               onshare={() => openModal("share")}
+              ondeleted={classDeleted}
             />{/key}
         {:else if feature === "notes"}
           {#key classId}<Notes
@@ -1339,6 +1572,12 @@
                   title="Zeitraum anlegen oder kopieren"
                   aria-label="Zeitraum anlegen oder kopieren"
                   disabled={saving || loading}><Icon name="plus" /></button
+                ><button
+                  class="icon-button outlined danger-text"
+                  onclick={deletePeriod}
+                  title="Zeitraum löschen"
+                  aria-label="Ausgewählten Zeitraum löschen"
+                  disabled={saving || loading || busy || !currentPeriod}>×</button
                 >
               </div>
             </div>
@@ -1885,63 +2124,62 @@
       </h2>
       {#if error}<div class="alert" role="alert">{error}</div>{/if}
       {#if modal === "backup"}
+        {#if backupStatus && !backupStatus.enabled}
+          <div class="alert" role="status">
+            Datenbanksicherungen sind deaktiviert, bis ein Schlüssel zur
+            Verschlüsselung konfiguriert ist. Es werden weder manuelle noch
+            nächtliche Sicherungen erstellt. Die Serverbetreuung muss dazu
+            TAMARA_BACKUP_RECIPIENTS mit einem öffentlichen age-Schlüssel
+            setzen.
+          </div>
+        {/if}
         <p>
-          Erstelle eine Sicherung der gesamten Datenbank. Das ZIP-Archiv wird
-          privat auf dem Server neben der Datenbank gespeichert. Manuelle
-          Sicherungen bleiben erhalten.
+          Erstelle eine Sicherung der gesamten Datenbank. Das Archiv wird
+          {backupStatus?.enabled && !backupStatus.encrypted
+            ? ""
+            : "verschlüsselt und "}privat auf dem Server neben der Datenbank
+          gespeichert. Manuelle Sicherungen werden nach
+          {backupStatus?.manual_retention_days ?? 30} Tagen automatisch gelöscht.
         </p>
         <p>
-          Automatische Sicherungen werden jede Nacht um 02:00 UTC erstellt.
-          Davon werden höchstens sieben Sicherungen für bis zu eine Woche
-          aufbewahrt.
+          Automatische Sicherungen werden jede Nacht um 02:00 UTC erstellt und
+          {backupStatus?.retention_days ?? 7} Tage aufbewahrt. Gelöschte Daten
+          bleiben bis zum Ablauf dieser Fristen in den Sicherungen enthalten.
         </p>
+        {#if backupStatus}
+          <dl class="backup-status">
+            <dt>Verschlüsselung</dt>
+            <dd>
+              {#if backupStatus.encrypted}
+                Aktiv (öffentliche Schlüssel: {backupStatus.recipients})
+              {:else if backupStatus.enabled}
+                <strong>Aus – nur für die lokale Entwicklung</strong>
+              {:else}
+                Nicht konfiguriert
+              {/if}
+            </dd>
+            <dt>Letzte automatische Sicherung</dt>
+            <dd>
+              {backupStatus.last_automatic_backup === null
+                ? "Noch keine"
+                : new Date(
+                    backupStatus.last_automatic_backup * 1000,
+                  ).toLocaleString("de-DE")}
+            </dd>
+          </dl>
+        {/if}
         {#if backupCreated}
           <div class="info-box" role="status">
             Die Datenbanksicherung wurde erfolgreich auf dem Server erstellt.
           </div>
         {/if}
-      {:else if modal === "invites"}<p>
-          Erstelle einen einmaligen Code für eine neue Lehrkraft. Codes sind
-          sieben Tage gültig. Der vollständige Code wird nur direkt nach dem
-          Erstellen angezeigt.
-        </p>
-        <label
-          >Bezeichnung<input
-            bind:value={fieldName}
-            required
-            maxlength="120"
-            placeholder="z. B. Neue Kollegin"
-          /></label
-        >{#if invitationToken}<div class="info-box">
-            Kopiere diesen Code und gib ihn an die eingeladene Lehrkraft weiter.
-          </div>
-          <div class="invitation-token" aria-label="Neuer Registrierungscode">
-            {invitationToken}
-          </div>{/if}
-        <div class="invite-list">
-          {#each invitations as inv}<div class="collaborator">
-              <div>
-                <strong>{inv.label}</strong><small
-                  >{inv.used_at
-                    ? "Verwendet"
-                    : inv.revoked
-                      ? "Widerrufen"
-                      : inv.expires_at * 1000 < Date.now()
-                        ? "Abgelaufen"
-                        : "Gültig bis " +
-                          new Date(inv.expires_at * 1000).toLocaleDateString(
-                            "de-DE",
-                          )}</small
-                >
-              </div>
-              {#if !inv.used_at && !inv.revoked && inv.expires_at * 1000 > Date.now()}<button
-                  type="button"
-                  class="text-button danger-text"
-                  onclick={() => revokeInvitation(inv.id)}
-                  disabled={busy}>Widerrufen</button
-                >{/if}
-            </div>{/each}
-        </div>
+      {:else if modal === "invites"}<JoinCodes
+          bind:draft={codeDraft}
+          {invitations}
+          created={createdCode}
+          {busy}
+          onrevoke={revokeInvitation}
+        />
       {:else if modal === "class"}<p>
           Ein gemeinsamer Ort für deine Klasse und ihre Lernentwicklung.
         </p>
@@ -2065,7 +2303,7 @@
           >{["manage", "share", "invites", "backup"].includes(modal)
             ? "Schließen"
             : "Abbrechen"}</button
-        >{#if modal !== "manage" && !(modal === "backup" && backupCreated) && (modal !== "share" || workspace?.role === "owner")}<button
+        >{#if modal !== "manage" && !(modal === "backup" && (backupCreated || !backupStatus?.enabled)) && (modal !== "share" || workspace?.role === "owner")}<button
             class:danger={modal === "delete"}
             class="primary"
             disabled={busy}
@@ -2089,6 +2327,11 @@
     </form>
   </dialog>
 {/if}
+
+{#if teacher?.is_admin && schoolExportOpen}<SchoolExport
+    email={teacher.email}
+    onclose={() => (schoolExportOpen = false)}
+  />{/if}
 
 {#if teacher && accountOpen}<MyAccount
     {teacher}

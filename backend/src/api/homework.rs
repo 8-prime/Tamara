@@ -9,7 +9,7 @@ use crate::{
 use axum::{
     Json,
     body::{Body, Bytes},
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::{HeaderValue, StatusCode, header},
     response::Response,
 };
@@ -106,10 +106,12 @@ pub(super) async fn list(
 pub(super) async fn detail(
     State(s): State<AppState>,
     Authenticated(t): Authenticated,
+    route: MatchedPath,
     Path((class, homework)): Path<(String, String)>,
 ) -> Result<Json<Value>> {
     s.auth.member(&s.db, &class, &t.id).await?;
     let (entry, pupils) = s.db.homework_detail(&class, &homework).await?;
+    super::privacy::log_read(&s, &t.id, Some(&class), &route);
     Ok(Json(json!({"homework":entry,"submissions":pupils})))
 }
 
@@ -223,5 +225,16 @@ pub(super) async fn remove_worksheet(
 ) -> Result<StatusCode> {
     s.auth.member(&s.db, &class, &t.id).await?;
     s.db.remove_worksheet(&class, &homework).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn remove(
+    State(s): State<AppState>,
+    Authenticated(t): Authenticated,
+    Path((class, homework)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    s.auth.member(&s.db, &class, &t.id).await?;
+    s.db.delete_homework(&class, &homework).await?;
+    tracing::info!(target: "tamara::security", event="homework_deleted", actor_id=%t.id, classroom_id=%class, homework_id=%homework);
     Ok(StatusCode::NO_CONTENT)
 }

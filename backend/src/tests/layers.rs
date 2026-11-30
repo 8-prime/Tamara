@@ -15,7 +15,7 @@ async fn auth_service_manages_hashed_sessions_without_http() {
         "fixture-setup-token-at-least-24-characters",
     ))
     .unwrap();
-    let session = auth.register(&db, credentials).await.unwrap();
+    let session = auth.register(&db, credentials, "test").await.unwrap();
     assert!(session.teacher.is_admin);
     let account = db
         .login_account("auth-service@example.test")
@@ -59,7 +59,9 @@ async fn auth_service_manages_hashed_sessions_without_http() {
         name: None,
         registration_token: None,
     };
-    let second = auth.login(&db, login()).await.unwrap();
+    let crate::auth::Login::Session(second) = auth.login(&db, login()).await.unwrap() else {
+        panic!("no second factor is set up");
+    };
     assert_ne!(second.token, session.token);
     sqlx::query("UPDATE sessions SET expires_at=unixepoch()-1")
         .execute(&pool)
@@ -82,16 +84,20 @@ async fn auth_service_manages_hashed_sessions_without_http() {
 async fn repositories_roll_back_submission_batches_without_http() {
     let (_, pool) = fixture().await;
     let db = Database::new(pool.clone());
-    let teacher = db
+    let crate::models::Registration::Registered { teacher, .. } = db
         .register_teacher(
             "Teacher".into(),
             "repository@example.test".into(),
             "unused-password-hash".into(),
             "setup-hash",
+            "unused-invitation-hash",
             Some("setup-hash"),
         )
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("setup registration was rejected");
+    };
     db.create_class("class", "Class", "2026/27", &teacher.id)
         .await
         .unwrap();

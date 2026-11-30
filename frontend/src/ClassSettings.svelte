@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { SubjectSchema } from "./models.ts";
-  import type { Classroom, Collaborator, Subject, ErrorHandler } from "./models.ts";
-  import { onMount } from "svelte";
+  import { ClassroomDeletionSchema, SubjectSchema } from "./models.ts";
+  import type { Classroom, ClassroomDeletion, Collaborator, Subject, ErrorHandler } from "./models.ts";
+  import { onMount, tick } from "svelte";
   import { api, errorMessage, errorStatus } from "./api.ts";
+  import ClassDeletionForm from "./ClassDeletionForm.svelte";
+  import { formatDate } from "./retention.ts";
 
   interface Props {
     classId: string;
@@ -12,6 +14,8 @@
     disabled?: boolean;
     onshare: () => void;
     onerror: ErrorHandler;
+    /** Called after the owner deleted the whole class. */
+    ondeleted: () => void;
   }
   let {
     classId,
@@ -21,7 +25,29 @@
     disabled = false,
     onshare,
     onerror,
+    ondeleted,
   }: Props = $props();
+  let deletion = $state<ClassroomDeletion | null>(null),
+    deletionDialog = $state<HTMLDialogElement | undefined>();
+  const isOwner = $derived(classroom?.role === "owner");
+  async function previewDeletion() {
+    if (locked) return;
+    saving = true;
+    error = "";
+    try {
+      deletion = await api(ClassroomDeletionSchema, `/classrooms/${classId}/deletion`);
+      await tick();
+      deletionDialog?.showModal();
+    } catch (e) {
+      fail(e);
+    } finally {
+      saving = false;
+    }
+  }
+  function deleted() {
+    deletionDialog?.close();
+    ondeleted();
+  }
   let subjects = $state<Subject[]>([]),
     loading = $state(true),
     error = $state(""),
@@ -195,5 +221,41 @@
     <button class="secondary" disabled={locked} onclick={onshare}
       >Freigaben verwalten</button
     >
+    <h3>Aufbewahrung</h3>
+    <p>
+      {#if classroom?.deletion_on}Diese Klasse wird am {formatDate(classroom.deletion_on)} nach Ablauf der
+        Aufbewahrungsfrist automatisch mit allen Daten gelöscht.{:else}Für diese Klasse ist keine automatische Löschung
+        geplant.{/if}
+    </p>
+    {#if isOwner}
+      <button class="secondary danger-text" disabled={locked} onclick={previewDeletion}>Klasse löschen …</button>
+    {:else}
+      <p class="muted">Nur die Klassenleitung kann die Klasse löschen.</p>
+    {/if}
   </section>
 </div>
+
+<dialog
+  class="wide"
+  bind:this={deletionDialog}
+  aria-labelledby="class-deletion-title"
+  oncancel={(e) => {
+    if (saving) e.preventDefault();
+  }}
+  onclose={() => (deletion = null)}
+>
+  {#if deletion}
+    <div class="modal-content">
+      <div class="modal-top">
+        <span class="eyebrow">KLASSE</span><button
+          class="icon-button"
+          disabled={saving}
+          onclick={() => deletionDialog?.close()}
+          aria-label="Schließen">×</button
+        >
+      </div>
+      <h2 id="class-deletion-title">Klasse endgültig löschen?</h2>
+      <ClassDeletionForm {deletion} bind:busy={saving} onback={() => deletionDialog?.close()} ondeleted={deleted} />
+    </div>
+  {/if}
+</dialog>
